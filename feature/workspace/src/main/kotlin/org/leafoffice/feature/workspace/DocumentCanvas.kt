@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.min
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.core.model.DocumentRef
 import org.leafoffice.core.model.FileKind
+import org.leafoffice.feature.workspace.pdf.PdfViewer
 import kotlin.random.Random
 
 private const val A4_RATIO = 0.707f
@@ -46,8 +47,12 @@ private const val A4_RATIO = 0.707f
  */
 @Composable
 internal fun DocumentView(window: DocWindow, ui: WorkspaceUi, modifier: Modifier = Modifier) {
+    if (window.doc.kind == FileKind.Pdf) {
+        PdfViewer(window, ui, modifier)
+        return
+    }
     val transform = rememberTransformableState { _, zoomChange, _, _ ->
-        ui.zoom[window.id] = (ui.zoomOf(window.id) * zoomChange).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        ui.setZoom(window.id, ui.zoomOf(window.id) * zoomChange)
     }
     Column(
         modifier
@@ -88,7 +93,6 @@ internal fun DocumentView(window: DocWindow, ui: WorkspaceUi, modifier: Modifier
 @Composable
 private fun PreviewPill(kind: FileKind, modifier: Modifier = Modifier) {
     val (what, version) = when (kind) {
-        FileKind.Pdf -> "The PDF viewer" to "v0.1"
         FileKind.Spreadsheet -> "The spreadsheet editor" to "v0.3"
         FileKind.Document -> "The document editor" to "v0.4"
         else -> "A viewer for this file" to "a later release"

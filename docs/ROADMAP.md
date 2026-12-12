@@ -9,4 +9,24 @@
 | v0.5 | Documents: edit text, styles, lists, tables, images |
 | Later | Own PDF renderer replaces PDFium, OCR (Tesseract), camera scan, presentations (view), desktop app |
 
+v0.1 status: the PDF reader opens, scrolls, pinch/double-tap zooms, counts pages and has night
+mode. Still to do for v0.1: search, thumbnails, two-page view, saved recent files.
+
+## Our own PDF engine (`rust/crates/leaf-pdf`)
+
+Built from scratch alongside the app, behind the same `PdfEngine` interface the viewer already
+uses, so no screen changes when it takes over. Until then the platform renderer (PDFium) ships.
+
+| Milestone | What it can do |
+|---|---|
+| P1 Parser | Read file structure: objects, xref tables and streams, incremental updates, repair of broken xref; Flate/LZW/ASCII85 decoding |
+| P2 Vector graphics | Interpret content streams: paths, fills, strokes, transforms, clipping, DeviceRGB/Gray/CMYK colour |
+| P3 Text | Standard 14 fonts, embedded TrueType/Type1/CFF fonts, encodings and ToUnicode maps; glyph rendering |
+| P4 Images | DCT (JPEG), JPX, CCITT/JBIG2, ICC colour, soft masks, transparency groups |
+| P5 Reader features | Text extraction, search, selection, links, outlines; rendered tiles for deep zoom |
+| P6 Editing | Annotations, forms, page operations, incremental save |
+
+Switch-over rule: our engine becomes the default once it renders the test corpus within a small
+pixel difference of PDFium; before that it is behind a developer setting for side-by-side checks.
+
 Releases: GitHub Releases, F-Droid, Google Play.

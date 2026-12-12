@@ -65,6 +65,21 @@ Phones show a title bar with window controls, chip tabs, and a bottom toolbar (r
 icon commands). Tablets (≥ 840 dp) show the full suite: title bar with Office-style tabs, a ribbon
 with labelled command groups per file type, the document, and a status bar with zoom.
 
+## PDF viewer
+
+- `core:pdf` defines `PdfEngine` / `PdfDocument`. Today's implementation, `PlatformPdfEngine`,
+  wraps Android's `PdfRenderer` (PDFium inside): nothing bundled, no download. Our own Rust engine
+  will implement the same interface (see the roadmap).
+- `OpenDocuments` (a ViewModel) owns each tab's open file, so switching tabs, minimizing or
+  rotating never reopens it; closing a tab closes the file. Rendered pages share one LRU memory
+  budget (a fifth of the heap).
+- `PdfLayout` is pure arithmetic for where every page sits at a zoom level (unit-tested). Zoom is
+  applied to layout, and the scroll is corrected in the same frame so the point under the
+  fingers stays put.
+- Pages render off the main thread at their on-screen width, in 128 px steps. While pinching, the
+  old bitmap is stretched on the GPU; a sharp one replaces it 140 ms after the fingers settle.
+  One page is capped at 6 MP; beyond that we upscale until tiled rendering lands.
+
 ## Engines (Rust)
 
 | Crate | Purpose | Status |

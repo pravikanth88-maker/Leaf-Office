@@ -199,9 +199,10 @@ internal fun StatusBar(window: DocWindow, ui: WorkspaceUi, modifier: Modifier = 
             .padding(horizontal = LeafSpacing.l),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val pdf = ui.pdfViewerOrNull(window.id)
         Text(
             when (window.doc.kind) {
-                FileKind.Pdf -> "Page 1"
+                FileKind.Pdf -> pdf?.layout?.let { "Page ${pdf.currentPage + 1} of ${it.pageCount}" } ?: "PDF"
                 FileKind.Spreadsheet -> "Sheet1 · Ready"
                 FileKind.Document -> "Page 1"
                 else -> "Ready"
@@ -218,7 +219,7 @@ internal fun StatusBar(window: DocWindow, ui: WorkspaceUi, modifier: Modifier = 
         @Suppress("DEPRECATION") // the SliderState overload adds state syncing for no benefit here
         Slider(
             value = zoom,
-            onValueChange = { ui.zoom[window.id] = it },
+            onValueChange = { ui.setZoom(window.id, it) },
             valueRange = MIN_ZOOM..MAX_ZOOM,
             modifier = Modifier.width(200.dp),
         )

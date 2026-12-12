@@ -51,7 +51,11 @@ import androidx.compose.ui.util.lerp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
+import org.leafoffice.core.model.FileKind
+import org.leafoffice.feature.workspace.pdf.OpenDocuments
+import org.leafoffice.feature.workspace.pdf.PdfViewerState
 import org.leafoffice.core.designsystem.effect.burnAway
 import org.leafoffice.core.designsystem.effect.rememberReducedMotion
 import org.leafoffice.core.designsystem.theme.LeafMotion
@@ -60,6 +64,7 @@ internal const val MIN_ZOOM = 0.5f
 internal const val MAX_ZOOM = 3f
 private const val BURN_WINDOW_MS = 1400
 private const val BURN_TAB_MS = 1100
+private const val ZOOM_STEP = 1.25f
 
 /** UI-only workspace state: animations in flight and per-tab view settings. */
 @Stable
@@ -69,9 +74,30 @@ internal class WorkspaceUi {
     var skipNextSwitch by mutableStateOf(false)
     var burnOrigin by mutableStateOf(Offset.Unspecified)
     var ribbonTab by mutableIntStateOf(0)
-    val zoom = mutableStateMapOf<Long, Float>()
+    private val zoom = mutableStateMapOf<Long, Float>()
+    private val pdfViewers = mutableStateMapOf<Long, PdfViewerState>()
+
+    /** Reader preference: PDF pages shown light-on-dark. */
+    var nightPages by mutableStateOf(false)
 
     fun zoomOf(id: Long): Float = zoom[id] ?: 1f
+
+    /** Every zoom change goes through here, so a PDF can keep [focal] (or its centre) still. */
+    fun setZoom(id: Long, value: Float, focal: Offset? = null) {
+        val z = value.coerceIn(MIN_ZOOM, MAX_ZOOM)
+        pdfViewers[id]?.rezoom(z, focal)
+        zoom[id] = z
+    }
+
+    fun pdfViewer(id: Long): PdfViewerState = pdfViewers.getOrPut(id) { PdfViewerState() }
+    fun pdfViewerOrNull(id: Long): PdfViewerState? = pdfViewers[id]
+
+    /** Forgets view settings of closed tabs. */
+    fun retain(ids: Set<Long>) {
+        zoom.keys.retainAll(ids)
+        pdfViewers.keys.retainAll(ids)
+    }
+
     fun isTabBurning(id: Long): Boolean = closing?.let { it.id == id && !it.wholeWindow } == true
 }
 
@@ -118,6 +144,13 @@ fun WorkspaceLayer(
         val target = if (state.visible) 1f else 0f
         if (reducedMotion) presence.snapTo(target) else presence.animateTo(target, LeafMotion.emphasized())
     }
+    // Closed tabs release their files and view settings.
+    val docs: OpenDocuments = viewModel()
+    LaunchedEffect(state.windows) {
+        val ids = state.windows.mapTo(HashSet()) { it.id }
+        docs.retain(ids)
+        ui.retain(ids)
+    }
     // Once a burnt window has left the state, reset the effect for the next close.
     LaunchedEffect(state.windows) {
         val closing = ui.closing ?: return@LaunchedEffect
@@ -156,9 +189,15 @@ fun WorkspaceLayer(
             minimize = onMinimize,
             toggleMaximize = onToggleMaximize,
             command = { label ->
-                scope.launch {
-                    snackbar.currentSnackbarData?.dismiss()
-                    snackbar.showSnackbar("$label arrives with the editor.")
+                val active = currentState.active
+                when {
+                    active != null && label == "Zoom in" -> ui.setZoom(active.id, ui.zoomOf(active.id) * ZOOM_STEP)
+                    active != null && label == "Zoom out" -> ui.setZoom(active.id, ui.zoomOf(active.id) / ZOOM_STEP)
+                    active?.doc?.kind == FileKind.Pdf && label == "Night mode" -> ui.nightPages = !ui.nightPages
+                    else -> scope.launch {
+                        snackbar.currentSnackbarData?.dismiss()
+                        snackbar.showSnackbar("$label is coming in a later version.")
+                    }
                 }
             },
         )
