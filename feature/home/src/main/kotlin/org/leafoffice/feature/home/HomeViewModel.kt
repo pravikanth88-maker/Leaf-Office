@@ -15,25 +15,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.leafoffice.core.designsystem.component.FileKind
 import org.leafoffice.core.engine.LeafEngine
 import org.leafoffice.core.engine.ffi.DocumentKind
+import org.leafoffice.core.model.DocumentRef
+import org.leafoffice.core.model.FileKind
 import java.io.InputStream
 
-@Immutable
-data class RecentFile(
-    val uri: String,
-    val name: String,
-    val kind: FileKind,
-    val detail: String,
-)
 
 @Immutable
 data class HomeUiState(
-    val recents: List<RecentFile> = emptyList(),
+    val recents: List<DocumentRef> = emptyList(),
     val isOpening: Boolean = false,
     val engineVersion: String? = null,
     val message: String? = null,
+    /** A file that was just opened and should be shown in the workspace. */
+    val opened: DocumentRef? = null,
 )
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -55,7 +51,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { s ->
                 result.fold(
                     onSuccess = { file ->
-                        s.copy(isOpening = false, recents = listOf(file) + s.recents.filterNot { it.uri == file.uri })
+                        s.copy(isOpening = false, opened = file, recents = listOf(file) + s.recents.filterNot { it.uri == file.uri })
                     },
                     onFailure = { s.copy(isOpening = false, message = "Couldn't open that file.") },
                 )
@@ -63,19 +59,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onRecentClicked(file: RecentFile) {
-        val viewer = when (file.kind) {
-            FileKind.Pdf -> "The PDF viewer"
-            FileKind.Spreadsheet -> "The spreadsheet editor"
-            FileKind.Document -> "The document editor"
-            else -> "A viewer for this file"
-        }
-        _state.update { it.copy(message = "$viewer is next on the roadmap.") }
-    }
+    fun onOpenedHandled() = _state.update { it.copy(opened = null) }
 
     fun onMessageShown() = _state.update { it.copy(message = null) }
 
-    private suspend fun inspect(uri: Uri): RecentFile = withContext(Dispatchers.IO) {
+    private suspend fun inspect(uri: Uri): DocumentRef = withContext(Dispatchers.IO) {
         val context = getApplication<Application>()
         val resolver = context.contentResolver
 
@@ -101,7 +89,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
         val detail = listOfNotNull(format.detail, size?.let { Formatter.formatShortFileSize(context, it) })
             .joinToString(" · ")
-        RecentFile(
+        DocumentRef(
             uri = uri.toString(),
             name = name ?: uri.lastPathSegment ?: "Untitled",
             kind = format.kind.toFileKind(),

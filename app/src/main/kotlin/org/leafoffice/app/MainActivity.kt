@@ -8,7 +8,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
 import org.leafoffice.core.designsystem.theme.LeafTheme
-import org.leafoffice.feature.home.HomeRoute
 
 class MainActivity : ComponentActivity() {
 
@@ -22,7 +21,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             LeafTheme {
-                HomeRoute(
+                LeafApp(
                     incomingUri = incomingUri.value,
                     onIncomingHandled = { incomingUri.value = null },
                 )

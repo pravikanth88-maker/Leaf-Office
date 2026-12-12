@@ -32,6 +32,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.core.designsystem.theme.LeafTheme
+import org.leafoffice.core.model.FileKind
 
 /** A large, tappable card that starts a task (open a PDF, new sheet, ...). */
 @Composable

@@ -43,6 +43,28 @@ Dependency rule: `app → feature → core`. Features never depend on each other
 - Release builds: R8 full mode, baseline profiles, per-ABI splits.
 - Measured with Macrobenchmark (startup, frame timing) in CI.
 
+## Workspace and window motion
+
+The app is two layers: the home screen, and the document workspace drawn over it
+(`feature/workspace`). Open documents are tabs; the workspace itself behaves like a desktop window.
+
+| Action | What happens | How |
+|---|---|---|
+| Open | The window grows out of the tapped file (or scales up from the centre) | Spring-driven `graphicsLayer` transform from the origin rect |
+| Minimize | The window shrinks into a dock on the home screen; documents stay open | Same transform, reversed, into the dock's bounds |
+| Restore | Tap a document in the dock; the window grows back out of it | |
+| Maximize | Focus mode: tabs, ribbon, status bar and system bars slide away | `AnimatedVisibility` + `WindowInsetsControllerCompat` |
+| Close (last tab) | The whole window burns away from the close button, revealing home | AGSL shader (`burnAway`), GPU only |
+| Close (one of many) | Only that tab burns, revealing the next tab underneath | Same shader on the document area |
+| Switch tab | The new tab slides over the old one like a dealt card | `AnimatedContent` with direction from tab order |
+
+Back gesture: leaves focus mode first, then minimizes. A back swipe never loses a document.
+All motion is skipped when the system "remove animations" setting is on.
+
+Phones show a title bar with window controls, chip tabs, and a bottom toolbar (ribbon tabs +
+icon commands). Tablets (≥ 840 dp) show the full suite: title bar with Office-style tabs, a ribbon
+with labelled command groups per file type, the document, and a status bar with zoom.
+
 ## Engines (Rust)
 
 | Crate | Purpose | Status |

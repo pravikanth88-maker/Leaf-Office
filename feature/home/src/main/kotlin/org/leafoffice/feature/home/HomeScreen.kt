@@ -49,8 +49,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.leafoffice.core.designsystem.component.ActionTile
 import org.leafoffice.core.designsystem.component.EmptyState
-import org.leafoffice.core.designsystem.component.FileKind
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import org.leafoffice.core.designsystem.component.FileRow
+import org.leafoffice.core.model.DocumentRef
+import org.leafoffice.core.model.FileKind
 import org.leafoffice.core.designsystem.component.PrivacyChip
 import org.leafoffice.core.designsystem.component.SectionHeader
 import org.leafoffice.core.designsystem.theme.LeafMotion
@@ -75,6 +81,8 @@ private object Mime {
     val SHEETS = arrayOf(XLSX, XLS, ODS, CSV, CSV_ALT)
 }
 
+private val DOCK_CLEARANCE = 104.dp
+
 private data class StartAction(val title: String, val subtitle: String, val kind: FileKind, val mimeTypes: Array<String>)
 
 private val startActions = listOf(
@@ -89,6 +97,7 @@ private val startActions = listOf(
 fun HomeRoute(
     incomingUri: Uri?,
     onIncomingHandled: () -> Unit,
+    onOpenDocument: (doc: DocumentRef, origin: Rect?) -> Unit,
     viewModel: HomeViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -101,10 +110,16 @@ fun HomeRoute(
             onIncomingHandled()
         }
     }
+    LaunchedEffect(state.opened) {
+        state.opened?.let {
+            onOpenDocument(it, null)
+            viewModel.onOpenedHandled()
+        }
+    }
     HomeScreen(
         state = state,
         onOpen = { mimeTypes -> picker.launch(mimeTypes) },
-        onRecentClick = viewModel::onRecentClicked,
+        onRecentClick = onOpenDocument,
         onMessageShown = viewModel::onMessageShown,
     )
 }
@@ -114,7 +129,7 @@ fun HomeRoute(
 fun HomeScreen(
     state: HomeUiState,
     onOpen: (Array<String>) -> Unit,
-    onRecentClick: (RecentFile) -> Unit,
+    onRecentClick: (DocumentRef, Rect?) -> Unit,
     onMessageShown: () -> Unit,
 ) {
     val snackbar = remember { SnackbarHostState() }
@@ -140,7 +155,7 @@ fun HomeScreen(
 private fun SinglePaneHome(
     state: HomeUiState,
     onOpen: (Array<String>) -> Unit,
-    onRecentClick: (RecentFile) -> Unit,
+    onRecentClick: (DocumentRef, Rect?) -> Unit,
     insets: PaddingValues,
     margin: Dp,
     tilesPerRow: Int,
@@ -150,7 +165,8 @@ private fun SinglePaneHome(
             start = margin,
             end = margin,
             top = insets.calculateTopPadding() + LeafSpacing.xl,
-            bottom = insets.calculateBottomPadding() + LeafSpacing.xxl,
+            // Room for the dock of minimized documents.
+            bottom = insets.calculateBottomPadding() + DOCK_CLEARANCE,
         ),
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -168,7 +184,7 @@ private fun SinglePaneHome(
 private fun TwoPaneHome(
     state: HomeUiState,
     onOpen: (Array<String>) -> Unit,
-    onRecentClick: (RecentFile) -> Unit,
+    onRecentClick: (DocumentRef, Rect?) -> Unit,
     insets: PaddingValues,
 ) {
     Row(
@@ -200,7 +216,14 @@ private fun TwoPaneHome(
                 .weight(0.58f)
                 .fillMaxHeight(),
         ) {
-            LazyColumn(contentPadding = PaddingValues(horizontal = LeafSpacing.xl, vertical = LeafSpacing.s)) {
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    start = LeafSpacing.xl,
+                    end = LeafSpacing.xl,
+                    top = LeafSpacing.s,
+                    bottom = DOCK_CLEARANCE,
+                ),
+            ) {
                 item(key = "recent-title", contentType = "section") { SectionHeader("Recent") }
                 recentItems(state.recents, onRecentClick)
             }
@@ -265,7 +288,7 @@ private fun TileRow(actions: List<StartAction>, onOpen: (Array<String>) -> Unit)
     }
 }
 
-private fun LazyListScope.recentItems(recents: List<RecentFile>, onRecentClick: (RecentFile) -> Unit) {
+private fun LazyListScope.recentItems(recents: List<DocumentRef>, onRecentClick: (DocumentRef, Rect?) -> Unit) {
     if (recents.isEmpty()) {
         item(key = "empty", contentType = "empty") {
             EmptyState(
@@ -276,18 +299,21 @@ private fun LazyListScope.recentItems(recents: List<RecentFile>, onRecentClick: 
         }
     } else {
         items(recents, key = { it.uri }, contentType = { "file" }) { file ->
+            // Where the row is on screen, so the document window can grow out of it.
+            var bounds by remember { mutableStateOf<Rect?>(null) }
             FileRow(
                 name = file.name,
                 detail = file.detail,
                 kind = file.kind,
-                onClick = { onRecentClick(file) },
+                onClick = { onRecentClick(file, bounds) },
                 modifier = Modifier
                     .animateItem(
                         fadeInSpec = LeafMotion.standard(),
                         placementSpec = LeafMotion.emphasized(),
                         fadeOutSpec = LeafMotion.standard(),
                     )
-                    .padding(bottom = LeafSpacing.s),
+                    .padding(bottom = LeafSpacing.s)
+                    .onGloballyPositioned { bounds = it.boundsInRoot() },
             )
         }
     }
@@ -301,13 +327,13 @@ private fun HomePreview() {
         HomeScreen(
             state = HomeUiState(
                 recents = listOf(
-                    RecentFile("1", "Quarterly report.pdf", FileKind.Pdf, "PDF 1.7 · 2.4 MB"),
-                    RecentFile("2", "Budget 2027.xlsx", FileKind.Spreadsheet, "Excel workbook · 88 kB"),
-                    RecentFile("3", "Offer letter.docx", FileKind.Document, "Word document · 41 kB"),
+                    DocumentRef("1", "Quarterly report.pdf", FileKind.Pdf, "PDF 1.7 · 2.4 MB"),
+                    DocumentRef("2", "Budget 2027.xlsx", FileKind.Spreadsheet, "Excel workbook · 88 kB"),
+                    DocumentRef("3", "Offer letter.docx", FileKind.Document, "Word document · 41 kB"),
                 ),
             ),
             onOpen = {},
-            onRecentClick = {},
+            onRecentClick = { _, _ -> },
             onMessageShown = {},
         )
     }

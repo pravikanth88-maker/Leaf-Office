@@ -17,6 +17,8 @@ dependencyResolutionManagement {
 rootProject.name = "leaf-office"
 
 include(":app")
+include(":core:model")
 include(":core:designsystem")
 include(":core:engine")
 include(":feature:home")
+include(":feature:workspace")

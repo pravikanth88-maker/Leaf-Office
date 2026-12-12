@@ -19,16 +19,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.leafoffice.core.designsystem.theme.LeafTheme
-
-/** The kinds of file the UI distinguishes visually. */
-enum class FileKind(val label: String) {
-    Pdf("PDF"),
-    Document("DOC"),
-    Spreadsheet("XLS"),
-    Presentation("PPT"),
-    Text("TXT"),
-    Other("FILE"),
-}
+import org.leafoffice.core.model.FileKind
 
 @Composable
 fun FileKind.color(): Color = LeafTheme.fileKindColors.let {
