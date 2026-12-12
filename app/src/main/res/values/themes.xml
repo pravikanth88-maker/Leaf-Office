@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window background matches the Compose background, so there is no flash on launch. -->
+    <style name="Theme.Leaf" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/leaf_background</item>
+    </style>
+
+    <color name="leaf_background">#FFF7FBF6</color>
+    <color name="leaf_icon_background">#FF1B6B47</color>
+</resources>

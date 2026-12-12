@@ -1,0 +1,314 @@
+package org.leafoffice.feature.home
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import org.leafoffice.core.designsystem.component.ActionTile
+import org.leafoffice.core.designsystem.component.EmptyState
+import org.leafoffice.core.designsystem.component.FileKind
+import org.leafoffice.core.designsystem.component.FileRow
+import org.leafoffice.core.designsystem.component.PrivacyChip
+import org.leafoffice.core.designsystem.component.SectionHeader
+import org.leafoffice.core.designsystem.theme.LeafMotion
+import org.leafoffice.core.designsystem.theme.LeafSpacing
+import org.leafoffice.core.designsystem.theme.LeafTheme
+
+private object Mime {
+    const val PDF = "application/pdf"
+    const val DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    const val XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    const val PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    const val DOC = "application/msword"
+    const val XLS = "application/vnd.ms-excel"
+    const val ODT = "application/vnd.oasis.opendocument.text"
+    const val ODS = "application/vnd.oasis.opendocument.spreadsheet"
+    const val CSV = "text/csv"
+    const val CSV_ALT = "text/comma-separated-values"
+    const val TEXT = "text/plain"
+
+    val ALL = arrayOf(PDF, DOCX, XLSX, PPTX, DOC, XLS, ODT, ODS, CSV, CSV_ALT, TEXT)
+    val DOCUMENTS = arrayOf(DOCX, DOC, ODT)
+    val SHEETS = arrayOf(XLSX, XLS, ODS, CSV, CSV_ALT)
+}
+
+private data class StartAction(val title: String, val subtitle: String, val kind: FileKind, val mimeTypes: Array<String>)
+
+private val startActions = listOf(
+    StartAction("PDF", "Read, search and annotate", FileKind.Pdf, arrayOf(Mime.PDF)),
+    StartAction("Documents", "Word and OpenDocument", FileKind.Document, Mime.DOCUMENTS),
+    StartAction("Spreadsheets", "Excel, CSV and ODS", FileKind.Spreadsheet, Mime.SHEETS),
+    StartAction("Text", "Plain-text notes", FileKind.Text, arrayOf(Mime.TEXT)),
+)
+
+/** Stateful entry point: wires the ViewModel, the system file picker and incoming "Open with" intents. */
+@Composable
+fun HomeRoute(
+    incomingUri: Uri?,
+    onIncomingHandled: () -> Unit,
+    viewModel: HomeViewModel = viewModel(),
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::open)
+    }
+    LaunchedEffect(incomingUri) {
+        if (incomingUri != null) {
+            viewModel.open(incomingUri)
+            onIncomingHandled()
+        }
+    }
+    HomeScreen(
+        state = state,
+        onOpen = { mimeTypes -> picker.launch(mimeTypes) },
+        onRecentClick = viewModel::onRecentClicked,
+        onMessageShown = viewModel::onMessageShown,
+    )
+}
+
+/** Stateless home screen. Adapts between one column (phones) and two panes (tablets, unfolded). */
+@Composable
+fun HomeScreen(
+    state: HomeUiState,
+    onOpen: (Array<String>) -> Unit,
+    onRecentClick: (RecentFile) -> Unit,
+    onMessageShown: () -> Unit,
+) {
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            snackbar.showSnackbar(it)
+            onMessageShown()
+        }
+    }
+
+    Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { insets ->
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            when {
+                maxWidth >= 840.dp -> TwoPaneHome(state, onOpen, onRecentClick, insets)
+                maxWidth >= 600.dp -> SinglePaneHome(state, onOpen, onRecentClick, insets, LeafSpacing.pageMedium, tilesPerRow = 4)
+                else -> SinglePaneHome(state, onOpen, onRecentClick, insets, LeafSpacing.pageCompact, tilesPerRow = 2)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SinglePaneHome(
+    state: HomeUiState,
+    onOpen: (Array<String>) -> Unit,
+    onRecentClick: (RecentFile) -> Unit,
+    insets: PaddingValues,
+    margin: Dp,
+    tilesPerRow: Int,
+) {
+    LazyColumn(
+        contentPadding = PaddingValues(
+            start = margin,
+            end = margin,
+            top = insets.calculateTopPadding() + LeafSpacing.xl,
+            bottom = insets.calculateBottomPadding() + LeafSpacing.xxl,
+        ),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        item(key = "header", contentType = "header") { Header(state, onOpen) }
+        item(key = "start-title", contentType = "section") { SectionHeader("Start") }
+        startActions.chunked(tilesPerRow).forEachIndexed { index, row ->
+            item(key = "tiles-$index", contentType = "tiles") { TileRow(row, onOpen) }
+        }
+        item(key = "recent-title", contentType = "section") { SectionHeader("Recent") }
+        recentItems(state.recents, onRecentClick)
+    }
+}
+
+@Composable
+private fun TwoPaneHome(
+    state: HomeUiState,
+    onOpen: (Array<String>) -> Unit,
+    onRecentClick: (RecentFile) -> Unit,
+    insets: PaddingValues,
+) {
+    Row(
+        Modifier
+            .fillMaxSize()
+            .padding(
+                start = LeafSpacing.pageExpanded,
+                end = LeafSpacing.pageExpanded,
+                top = insets.calculateTopPadding() + LeafSpacing.xl,
+                bottom = insets.calculateBottomPadding() + LeafSpacing.xl,
+            ),
+        horizontalArrangement = Arrangement.spacedBy(LeafSpacing.xxl),
+    ) {
+        Column(
+            Modifier
+                .weight(0.42f)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Header(state, onOpen)
+            SectionHeader("Start")
+            startActions.chunked(2).forEach { row ->
+                TileRow(row, onOpen)
+            }
+        }
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier
+                .weight(0.58f)
+                .fillMaxHeight(),
+        ) {
+            LazyColumn(contentPadding = PaddingValues(horizontal = LeafSpacing.xl, vertical = LeafSpacing.s)) {
+                item(key = "recent-title", contentType = "section") { SectionHeader("Recent") }
+                recentItems(state.recents, onRecentClick)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(state: HomeUiState, onOpen: (Array<String>) -> Unit) {
+    Column {
+        PrivacyChip("Offline · No ads · No tracking")
+        Spacer(Modifier.height(LeafSpacing.l))
+        Text("Leaf Office", style = MaterialTheme.typography.displaySmall)
+        Spacer(Modifier.height(LeafSpacing.xs))
+        Text(
+            "Your documents, PDFs and spreadsheets. Nothing else.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(LeafSpacing.xl))
+        Button(
+            onClick = { onOpen(Mime.ALL) },
+            shape = MaterialTheme.shapes.large,
+            contentPadding = PaddingValues(horizontal = LeafSpacing.xl, vertical = LeafSpacing.l),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(LeafSpacing.s))
+            Text("Open a file", style = MaterialTheme.typography.labelLarge)
+        }
+        AnimatedVisibility(
+            visible = state.isOpening,
+            enter = fadeIn(LeafMotion.standard()) + expandVertically(LeafMotion.standard()),
+            exit = fadeOut(LeafMotion.standard()) + shrinkVertically(LeafMotion.standard()),
+        ) {
+            LinearProgressIndicator(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = LeafSpacing.m),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TileRow(actions: List<StartAction>, onOpen: (Array<String>) -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(LeafSpacing.m),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = LeafSpacing.m),
+    ) {
+        actions.forEach { action ->
+            ActionTile(
+                title = action.title,
+                subtitle = action.subtitle,
+                kind = action.kind,
+                onClick = { onOpen(action.mimeTypes) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+private fun LazyListScope.recentItems(recents: List<RecentFile>, onRecentClick: (RecentFile) -> Unit) {
+    if (recents.isEmpty()) {
+        item(key = "empty", contentType = "empty") {
+            EmptyState(
+                title = "Nothing here yet",
+                body = "Files you open appear here. Nothing leaves your device.",
+                modifier = Modifier.animateItem(),
+            )
+        }
+    } else {
+        items(recents, key = { it.uri }, contentType = { "file" }) { file ->
+            FileRow(
+                name = file.name,
+                detail = file.detail,
+                kind = file.kind,
+                onClick = { onRecentClick(file) },
+                modifier = Modifier
+                    .animateItem(
+                        fadeInSpec = LeafMotion.standard(),
+                        placementSpec = LeafMotion.emphasized(),
+                        fadeOutSpec = LeafMotion.standard(),
+                    )
+                    .padding(bottom = LeafSpacing.s),
+            )
+        }
+    }
+}
+
+@Preview(name = "Phone", widthDp = 400, heightDp = 860)
+@Preview(name = "Tablet", widthDp = 1280, heightDp = 800)
+@Composable
+private fun HomePreview() {
+    LeafTheme {
+        HomeScreen(
+            state = HomeUiState(
+                recents = listOf(
+                    RecentFile("1", "Quarterly report.pdf", FileKind.Pdf, "PDF 1.7 · 2.4 MB"),
+                    RecentFile("2", "Budget 2027.xlsx", FileKind.Spreadsheet, "Excel workbook · 88 kB"),
+                    RecentFile("3", "Offer letter.docx", FileKind.Document, "Word document · 41 kB"),
+                ),
+            ),
+            onOpen = {},
+            onRecentClick = {},
+            onMessageShown = {},
+        )
+    }
+}

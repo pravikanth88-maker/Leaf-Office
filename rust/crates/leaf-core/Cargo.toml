@@ -1,0 +1,13 @@
+[package]
+name = "leaf-core"
+description = "Leaf Office core: the Rust API exposed to the Android app through UniFFI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "leaf_core"
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+uniffi = { workspace = true }

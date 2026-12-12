@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A single leaf with a midrib, drawn inside the 66dp adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFF7FBF6"
+        android:pathData="M74,32 C76,56 64,74 42,76 C38,76 35,75 33,74 C33,52 46,34 74,32 Z" />
+    <path
+        android:strokeColor="#FF1B6B47"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M36,72 C46,60 56,48 68,38" />
+    <path
+        android:strokeColor="#FF1B6B47"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M48,58 L47,47 M56,49 L56,41 M50,56 L59,58 M58,47 L66,48" />
+</vector>
