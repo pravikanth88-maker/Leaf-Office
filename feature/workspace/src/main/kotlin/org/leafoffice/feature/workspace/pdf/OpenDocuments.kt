@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.leafoffice.core.pdf.PdfDocument
 import org.leafoffice.core.pdf.PdfEngine
+import org.leafoffice.core.pdf.PdfMatch
 import org.leafoffice.core.pdf.PdfOpenException
 import org.leafoffice.core.pdf.PlatformPdfEngine
 import org.leafoffice.feature.workspace.DocWindow
@@ -104,6 +105,17 @@ internal class PdfSession(
         }
         pages.put(key(index, width), bitmap)
         return bitmap.asImageBitmap()
+    }
+
+    val canSearch: Boolean get() = (load as? Load.Ready)?.doc?.canSearch == true
+
+    suspend fun search(index: Int, query: String): List<PdfMatch> {
+        val doc = (load as? Load.Ready)?.doc ?: return emptyList()
+        return try {
+            doc.search(index, query)
+        } catch (e: IllegalStateException) {
+            emptyList()
+        }
     }
 
     fun close() {

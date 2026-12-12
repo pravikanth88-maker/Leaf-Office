@@ -9,8 +9,10 @@
 | v0.5 | Documents: edit text, styles, lists, tables, images |
 | Later | Own PDF renderer replaces PDFium, OCR (Tesseract), camera scan, presentations (view), desktop app |
 
-v0.1 status: the PDF reader opens, scrolls, pinch/double-tap zooms, counts pages and has night
-mode. Still to do for v0.1: search, thumbnails, two-page view, saved recent files.
+v0.1 status: the PDF reader opens, scrolls, pinch/double-tap zooms, counts pages, searches
+(highlighting every hit), shows thumbnails (tablet rail, phone grid) and has a hue-preserving
+night mode. Recent files, theme (system/light/dark) and night mode are remembered on the device.
+Still to do for v0.1: two-page view; search on Android 14 and older (needs our own engine).
 
 ## Our own PDF engine (`rust/crates/leaf-pdf`)
 

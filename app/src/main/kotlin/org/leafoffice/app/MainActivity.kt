@@ -3,7 +3,15 @@ package org.leafoffice.app
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.graphics.Color
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import org.leafoffice.core.data.LeafData
+import org.leafoffice.core.data.ThemeMode
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
@@ -19,8 +27,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) incomingUri.value = intent.viewUri()
 
+        val data = LeafData.get(this)
         setContent {
-            LeafTheme {
+            val theme by data.theme.collectAsState()
+            val dark = when (theme) {
+                ThemeMode.System -> isSystemInDarkTheme()
+                ThemeMode.Light -> false
+                ThemeMode.Dark -> true
+            }
+            // Status and navigation bar icons follow the app's theme, not just the system's.
+            LaunchedEffect(dark) {
+                val style = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            LeafTheme(darkTheme = dark) {
                 LeafApp(
                     incomingUri = incomingUri.value,
                     onIncomingHandled = { incomingUri.value = null },

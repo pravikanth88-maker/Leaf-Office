@@ -1,6 +1,9 @@
 package org.leafoffice.core.pdf
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
+import android.os.ext.SdkExtensions
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
@@ -49,6 +52,11 @@ class PlatformPdfEngine(context: Context) : PdfEngine {
     }
 }
 
+/** Text APIs arrived in Android 15 through SDK extension S-13 (also delivered by system updates). */
+private fun platformTextAvailable(): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+        SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13
+
 private class PlatformPdfDocument(
     private val fd: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
@@ -77,6 +85,23 @@ private class PlatformPdfDocument(
             }
         }
         bitmap
+    }
+
+    override val canSearch: Boolean = platformTextAvailable()
+
+    @SuppressLint("NewApi") // guarded by canSearch, which checks the SDK extension
+    override suspend fun search(index: Int, query: String): List<PdfMatch> {
+        if (!canSearch || query.isBlank()) return emptyList()
+        return withContext(thread) {
+            synchronized(lock) {
+                check(!closed) { "Document closed" }
+                renderer.openPage(index).use { page ->
+                    page.searchText(query).map { match ->
+                        PdfMatch(index, match.bounds.map { PdfRect(it.left, it.top, it.right, it.bottom) })
+                    }
+                }
+            }
+        }
     }
 
     override fun close() {

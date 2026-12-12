@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.leafoffice.core.data.LeafData
+import org.leafoffice.core.data.ThemeMode
 import org.leafoffice.core.engine.LeafEngine
 import org.leafoffice.core.engine.ffi.DocumentKind
 import org.leafoffice.core.model.DocumentRef
@@ -30,11 +32,13 @@ data class HomeUiState(
     val message: String? = null,
     /** A file that was just opened and should be shown in the workspace. */
     val opened: DocumentRef? = null,
+    val theme: ThemeMode = ThemeMode.System,
 )
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val _state = MutableStateFlow(HomeUiState())
+    private val data = LeafData.get(application)
+    private val _state = MutableStateFlow(HomeUiState(recents = data.recents.value, theme = data.theme.value))
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
     init {
@@ -42,17 +46,22 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val version = runCatching { LeafEngine.version() }.getOrNull()
             _state.update { it.copy(engineVersion = version) }
         }
+        viewModelScope.launch { data.recents.collect { list -> _state.update { it.copy(recents = list) } } }
+        viewModelScope.launch { data.theme.collect { mode -> _state.update { it.copy(theme = mode) } } }
     }
+
+    fun setTheme(mode: ThemeMode) = data.setTheme(mode)
+
+    fun removeRecent(doc: DocumentRef) = data.removeRecent(doc.uri)
 
     fun open(uri: Uri) {
         viewModelScope.launch {
             _state.update { it.copy(isOpening = true) }
             val result = runCatching { inspect(uri) }
+            result.onSuccess(data::addRecent)
             _state.update { s ->
                 result.fold(
-                    onSuccess = { file ->
-                        s.copy(isOpening = false, opened = file, recents = listOf(file) + s.recents.filterNot { it.uri == file.uri })
-                    },
+                    onSuccess = { file -> s.copy(isOpening = false, opened = file) },
                     onFailure = { s.copy(isOpening = false, message = "Couldn't open that file.") },
                 )
             }

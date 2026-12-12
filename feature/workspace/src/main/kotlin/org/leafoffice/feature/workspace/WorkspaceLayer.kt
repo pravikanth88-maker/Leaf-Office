@@ -51,7 +51,9 @@ import androidx.compose.ui.util.lerp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import org.leafoffice.core.data.LeafData
 import kotlinx.coroutines.launch
 import org.leafoffice.core.model.FileKind
 import org.leafoffice.feature.workspace.pdf.OpenDocuments
@@ -144,6 +146,9 @@ fun WorkspaceLayer(
         val target = if (state.visible) 1f else 0f
         if (reducedMotion) presence.snapTo(target) else presence.animateTo(target, LeafMotion.emphasized())
     }
+    // Reader mode is remembered between launches.
+    val data = LeafData.get(LocalContext.current)
+    LaunchedEffect(data) { data.nightPages.collect { ui.nightPages = it } }
     // Closed tabs release their files and view settings.
     val docs: OpenDocuments = viewModel()
     LaunchedEffect(state.windows) {
@@ -193,7 +198,11 @@ fun WorkspaceLayer(
                 when {
                     active != null && label == "Zoom in" -> ui.setZoom(active.id, ui.zoomOf(active.id) * ZOOM_STEP)
                     active != null && label == "Zoom out" -> ui.setZoom(active.id, ui.zoomOf(active.id) / ZOOM_STEP)
-                    active?.doc?.kind == FileKind.Pdf && label == "Night mode" -> ui.nightPages = !ui.nightPages
+                    active?.doc?.kind == FileKind.Pdf && label == "Night mode" -> data.setNightPages(!ui.nightPages)
+                    active?.doc?.kind == FileKind.Pdf && label == "Search" -> ui.pdfViewer(active.id).searchOpen = true
+                    active?.doc?.kind == FileKind.Pdf && label == "Thumbnails" -> ui.pdfViewer(active.id).apply {
+                        thumbnailsOpen = !thumbnailsOpen
+                    }
                     else -> scope.launch {
                         snackbar.currentSnackbarData?.dismiss()
                         snackbar.showSnackbar("$label is coming in a later version.")

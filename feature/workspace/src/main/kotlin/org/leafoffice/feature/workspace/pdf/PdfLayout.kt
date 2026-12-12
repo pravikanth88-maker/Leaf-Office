@@ -38,6 +38,12 @@ internal class PdfLayout(
     val pageWidth: Float get() = width
     fun pageHeight(i: Int): Float = width * pages[i].aspect
 
+    /** Pixels per PDF point on page [i]. */
+    fun pageScale(i: Int): Float = width / pages[i].width
+
+    /** Left edge of every page in content coordinates (pages are centred). */
+    val pageLeft: Float get() = (contentWidth - width) / 2
+
     fun itemHeight(i: Int): Float = tops[i + 1] - tops[i]
     fun itemTop(i: Int): Float = tops[i]
 

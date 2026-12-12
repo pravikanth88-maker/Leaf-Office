@@ -80,6 +80,16 @@ with labelled command groups per file type, the document, and a status bar with 
   old bitmap is stretched on the GPU; a sharp one replaces it 140 ms after the fingers settle.
   One page is capped at 6 MP; beyond that we upscale until tiled rendering lands.
 
+- Search uses the platform text API (Android 15+, SDK extension S-13). `PdfEngine.canSearch`
+  says whether it is available; the search bar explains when it isn't. Hits are drawn over the
+  page with a multiply blend, so the ink stays readable through the marker.
+
+## Saved settings (`core:data`)
+
+`LeafData` keeps the recent-files list (30 entries), the theme choice and night mode in one
+private SharedPreferences file, exposed as StateFlows. Nothing leaves the device. File access
+across restarts comes from the persistable URI grant taken when a file is opened from the picker.
+
 ## Engines (Rust)
 
 | Crate | Purpose | Status |

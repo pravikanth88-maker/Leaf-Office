@@ -4,7 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -110,7 +110,7 @@ private fun PreviewPill(kind: FileKind, modifier: Modifier = Modifier) {
 
 @Composable
 private fun Paper(doc: DocumentRef, modifier: Modifier) {
-    val dark = isSystemInDarkTheme()
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f // follows the app's theme choice
     val paper = if (dark) Color(0xFF1F2521) else Color.White
     val ink = if (dark) Color(0xFFE3E7E3) else Color(0xFF1B1F1C)
     Surface(shape = RoundedCornerShape(6.dp), color = paper, contentColor = ink, shadowElevation = 6.dp, modifier = modifier) {

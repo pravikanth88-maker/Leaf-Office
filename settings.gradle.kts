@@ -18,6 +18,7 @@ rootProject.name = "leaf-office"
 
 include(":app")
 include(":core:model")
+include(":core:data")
 include(":core:designsystem")
 include(":core:engine")
 include(":core:pdf")

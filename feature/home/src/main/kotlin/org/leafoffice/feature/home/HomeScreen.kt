@@ -27,9 +27,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.Alignment
+import org.leafoffice.core.data.ThemeMode
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -121,6 +131,7 @@ fun HomeRoute(
         onOpen = { mimeTypes -> picker.launch(mimeTypes) },
         onRecentClick = onOpenDocument,
         onMessageShown = viewModel::onMessageShown,
+        onThemeChange = viewModel::setTheme,
     )
 }
 
@@ -131,8 +142,11 @@ fun HomeScreen(
     onOpen: (Array<String>) -> Unit,
     onRecentClick: (DocumentRef, Rect?) -> Unit,
     onMessageShown: () -> Unit,
+    onThemeChange: (ThemeMode) -> Unit = {},
 ) {
     val snackbar = remember { SnackbarHostState() }
+    // The header is shared by every layout; give it the theme callback without threading it through each.
+    val header: @Composable () -> Unit = { Header(state, onOpen, onThemeChange) }
     LaunchedEffect(state.message) {
         state.message?.let {
             snackbar.showSnackbar(it)
@@ -143,9 +157,9 @@ fun HomeScreen(
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { insets ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             when {
-                maxWidth >= 840.dp -> TwoPaneHome(state, onOpen, onRecentClick, insets)
-                maxWidth >= 600.dp -> SinglePaneHome(state, onOpen, onRecentClick, insets, LeafSpacing.pageMedium, tilesPerRow = 4)
-                else -> SinglePaneHome(state, onOpen, onRecentClick, insets, LeafSpacing.pageCompact, tilesPerRow = 2)
+                maxWidth >= 840.dp -> TwoPaneHome(state, header, onOpen, onRecentClick, insets)
+                maxWidth >= 600.dp -> SinglePaneHome(state, header, onOpen, onRecentClick, insets, LeafSpacing.pageMedium, tilesPerRow = 4)
+                else -> SinglePaneHome(state, header, onOpen, onRecentClick, insets, LeafSpacing.pageCompact, tilesPerRow = 2)
             }
         }
     }
@@ -154,6 +168,7 @@ fun HomeScreen(
 @Composable
 private fun SinglePaneHome(
     state: HomeUiState,
+    header: @Composable () -> Unit,
     onOpen: (Array<String>) -> Unit,
     onRecentClick: (DocumentRef, Rect?) -> Unit,
     insets: PaddingValues,
@@ -170,7 +185,7 @@ private fun SinglePaneHome(
         ),
         modifier = Modifier.fillMaxSize(),
     ) {
-        item(key = "header", contentType = "header") { Header(state, onOpen) }
+        item(key = "header", contentType = "header") { header() }
         item(key = "start-title", contentType = "section") { SectionHeader("Start") }
         startActions.chunked(tilesPerRow).forEachIndexed { index, row ->
             item(key = "tiles-$index", contentType = "tiles") { TileRow(row, onOpen) }
@@ -183,6 +198,7 @@ private fun SinglePaneHome(
 @Composable
 private fun TwoPaneHome(
     state: HomeUiState,
+    header: @Composable () -> Unit,
     onOpen: (Array<String>) -> Unit,
     onRecentClick: (DocumentRef, Rect?) -> Unit,
     insets: PaddingValues,
@@ -203,7 +219,7 @@ private fun TwoPaneHome(
                 .weight(0.42f)
                 .verticalScroll(rememberScrollState()),
         ) {
-            Header(state, onOpen)
+            header()
             SectionHeader("Start")
             startActions.chunked(2).forEach { row ->
                 TileRow(row, onOpen)
@@ -232,9 +248,13 @@ private fun TwoPaneHome(
 }
 
 @Composable
-private fun Header(state: HomeUiState, onOpen: (Array<String>) -> Unit) {
+private fun Header(state: HomeUiState, onOpen: (Array<String>) -> Unit, onThemeChange: (ThemeMode) -> Unit) {
     Column {
-        PrivacyChip("Offline · No ads · No tracking")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PrivacyChip("Offline · No ads · No tracking")
+            Spacer(Modifier.weight(1f))
+            ThemeButton(state.theme, onThemeChange)
+        }
         Spacer(Modifier.height(LeafSpacing.l))
         Text("Leaf Office", style = MaterialTheme.typography.displaySmall)
         Spacer(Modifier.height(LeafSpacing.xs))
@@ -266,6 +286,42 @@ private fun Header(state: HomeUiState, onOpen: (Array<String>) -> Unit) {
             )
         }
     }
+}
+
+/** System, light or dark; remembered on the device. */
+@Composable
+private fun ThemeButton(theme: ThemeMode, onThemeChange: (ThemeMode) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(theme.icon(), contentDescription = "Theme: ${theme.label()}")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            ThemeMode.entries.forEach { mode ->
+                DropdownMenuItem(
+                    text = { Text(mode.label()) },
+                    leadingIcon = { Icon(mode.icon(), contentDescription = null) },
+                    trailingIcon = { if (mode == theme) Icon(Icons.Rounded.Check, contentDescription = "Selected") },
+                    onClick = {
+                        open = false
+                        onThemeChange(mode)
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun ThemeMode.label() = when (this) {
+    ThemeMode.System -> "Match system"
+    ThemeMode.Light -> "Light"
+    ThemeMode.Dark -> "Dark"
+}
+
+private fun ThemeMode.icon() = when (this) {
+    ThemeMode.System -> Icons.Rounded.BrightnessAuto
+    ThemeMode.Light -> Icons.Rounded.LightMode
+    ThemeMode.Dark -> Icons.Rounded.DarkMode
 }
 
 @Composable

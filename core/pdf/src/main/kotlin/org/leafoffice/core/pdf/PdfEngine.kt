@@ -25,11 +25,23 @@ interface PdfDocument : Closeable {
 
     /** Renders page [index] at [widthPx] wide, keeping its proportions, on a white background. */
     suspend fun render(index: Int, widthPx: Int): Bitmap
+
+    /** False where this engine can't read text (the platform engine before Android 15). */
+    val canSearch: Boolean
+
+    /** Every match of [query] on page [index], case-insensitive. Empty when [canSearch] is false. */
+    suspend fun search(index: Int, query: String): List<PdfMatch>
 }
 
 data class PageSize(val width: Float, val height: Float) {
     val aspect: Float get() = height / width
 }
+
+/** A rectangle on a page in PDF points, origin top-left. */
+data class PdfRect(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+/** One search hit; a hit that wraps across lines has one rectangle per line. */
+data class PdfMatch(val page: Int, val rects: List<PdfRect>)
 
 class PdfOpenException(val reason: Reason, cause: Throwable? = null) : Exception(reason.name, cause) {
     enum class Reason {

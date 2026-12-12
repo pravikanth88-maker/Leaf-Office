@@ -1,12 +1,19 @@
 package org.leafoffice.feature.workspace.pdf
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -14,9 +21,10 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollable
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -26,8 +34,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.FolderOff
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +52,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -67,6 +79,7 @@ import kotlinx.coroutines.launch
 import org.leafoffice.core.designsystem.theme.LeafMotion
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.core.pdf.PdfDocument
+import org.leafoffice.core.pdf.PdfMatch
 import org.leafoffice.core.pdf.PdfOpenException
 import org.leafoffice.feature.workspace.DocWindow
 import org.leafoffice.feature.workspace.WorkspaceUi
@@ -87,7 +100,8 @@ private const val INDICATOR_LINGER_MS = 1200L
  * - Pinch zooms into the point between the fingers; double-tap toggles 100 % / 200 %.
  * - Pages render off the main thread at the size they are shown. While zooming, the previous
  *   rendering is stretched on the GPU and replaced once the fingers settle.
- * - Scroll position, zoom and pan belong to the tab, so switching tabs never loses your place.
+ * - Search highlights every hit; thumbnails sit in a side rail on tablets, a grid on phones.
+ * - Scroll position, zoom, pan and search belong to the tab, so switching tabs loses nothing.
  */
 @Composable
 internal fun PdfViewer(window: DocWindow, ui: WorkspaceUi, modifier: Modifier = Modifier) {
@@ -108,14 +122,83 @@ internal fun PdfViewer(window: DocWindow, ui: WorkspaceUi, modifier: Modifier = 
 @Composable
 private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: WorkspaceUi) {
     val viewer = remember(id) { ui.pdfViewer(id) }
-    val zoom = ui.zoomOf(id)
+    val scope = rememberCoroutineScope()
     val night = ui.nightPages
+
+    SearchRunner(doc, session, viewer)
+    // Back closes an open panel before it minimizes the window.
+    BackHandler(enabled = viewer.searchOpen || viewer.thumbnailsOpen) {
+        if (viewer.searchOpen) viewer.closeSearch() else viewer.thumbnailsOpen = false
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 600.dp
+        Row(Modifier.fillMaxSize()) {
+            if (wide) {
+                AnimatedVisibility(
+                    viewer.thumbnailsOpen,
+                    enter = expandHorizontally(LeafMotion.standard()) + fadeIn(LeafMotion.standard()),
+                    exit = shrinkHorizontally(LeafMotion.standard()) + fadeOut(LeafMotion.quick()),
+                ) {
+                    ThumbnailRail(doc, session, viewer, night, onPick = { scope.launch { viewer.goToPage(it) } })
+                }
+            }
+            PageArea(
+                doc,
+                session,
+                viewer,
+                id,
+                ui,
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+        }
+        if (!wide) {
+            // On a phone the grid covers the pages, so searching puts it away.
+            AnimatedVisibility(
+                viewer.thumbnailsOpen && !viewer.searchOpen,
+                enter = fadeIn(LeafMotion.standard()) + scaleIn(LeafMotion.emphasized(), initialScale = 0.94f),
+                exit = fadeOut(LeafMotion.quick()) + scaleOut(LeafMotion.standard(), targetScale = 0.94f),
+            ) {
+                ThumbnailGrid(
+                    doc,
+                    session,
+                    viewer,
+                    night,
+                    onPick = {
+                        viewer.thumbnailsOpen = false
+                        scope.launch { viewer.goToPage(it) }
+                    },
+                    onClose = { viewer.thumbnailsOpen = false },
+                )
+            }
+        }
+        AnimatedVisibility(
+            viewer.searchOpen,
+            enter = slideInVertically(LeafMotion.emphasized()) { -it } + fadeIn(LeafMotion.standard()),
+            exit = slideOutVertically(LeafMotion.standard()) { -it } + fadeOut(LeafMotion.quick()),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            SearchBar(viewer, session.canSearch)
+        }
+    }
+}
+
+/** The scrolling pages plus their gestures. */
+@Composable
+private fun PageArea(
+    doc: PdfDocument,
+    session: PdfSession,
+    viewer: PdfViewerState,
+    id: Long,
+    ui: WorkspaceUi,
+    modifier: Modifier,
+) {
     val scope = rememberCoroutineScope()
     val zoomAnim = remember { Animatable(1f) }
-
     Box(
-        Modifier
-            .fillMaxSize()
+        modifier
             .clipToBounds()
             .onSizeChanged { viewer.viewport = it }
             // Pinch: watched before the list sees the pointers, so two fingers zoom instead of scroll.
@@ -155,33 +238,25 @@ private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: Worksp
                 orientation = Orientation.Horizontal,
             ),
     ) {
-        val viewport = viewer.viewport
-        if (viewport.width > 0) PageList(doc, session, viewer, ui, zoom, night)
+        if (viewer.viewport.width > 0) PageList(doc, session, viewer, ui.zoomOf(id), ui.nightPages)
     }
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.PageList(
-    doc: PdfDocument,
-    session: PdfSession,
-    viewer: PdfViewerState,
-    ui: WorkspaceUi,
-    zoom: Float,
-    night: Boolean,
-) {
+private fun PageList(doc: PdfDocument, session: PdfSession, viewer: PdfViewerState, zoom: Float, night: Boolean) {
     val density = LocalDensity.current
     val viewport = viewer.viewport
-    run {
-        val layout = remember(doc, viewport.width, zoom, density) {
-            with(density) {
-                val side = (if (viewport.width > 600.dp.roundToPx()) 32.dp else 12.dp).toPx()
-                val fit = min(viewport.width - 2 * side, 840.dp.toPx())
-                PdfLayout(doc.pageSizes, fit, zoom, 12.dp.roundToPx().toFloat(), side, viewport.width.toFloat())
-            }
+    val layout = remember(doc, viewport.width, zoom, density) {
+        with(density) {
+            val side = (if (viewport.width > 600.dp.roundToPx()) 32.dp else 12.dp).toPx()
+            val fit = min(viewport.width - 2 * side, 840.dp.toPx())
+            PdfLayout(doc.pageSizes, fit, zoom, 12.dp.roundToPx().toFloat(), side, viewport.width.toFloat())
         }
-        SideEffect { viewer.layout = layout }
+    }
+    SideEffect { viewer.layout = layout }
 
-        val contentWidth = layout.contentWidth.toInt()
+    val contentWidth = layout.contentWidth.toInt()
+    Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = viewer.list,
             modifier = Modifier
@@ -191,6 +266,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PageList(
                 .graphicsLayer { translationX = -viewer.panX.coerceIn(0f, viewer.maxPan) },
         ) {
             items(layout.pageCount, key = { it }) { index ->
+                val hits = if (viewer.searchOpen) viewer.matchesByPage[index].orEmpty() else emptyList()
                 Box(Modifier.exactSize(contentWidth, layout.itemHeight(index).toInt())) {
                     PdfPage(
                         session = session,
@@ -198,6 +274,9 @@ private fun androidx.compose.foundation.layout.BoxScope.PageList(
                         widthPx = layout.pageWidth.toInt(),
                         heightPx = layout.pageHeight(index).toInt(),
                         aspect = doc.pageSizes[index].aspect,
+                        scale = layout.pageScale(index),
+                        hits = hits,
+                        current = viewer.matches.getOrNull(viewer.currentMatch)?.takeIf { it.page == index },
                         night = night,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -206,7 +285,6 @@ private fun androidx.compose.foundation.layout.BoxScope.PageList(
                 }
             }
         }
-
         PageIndicator(viewer, layout.pageCount, Modifier.align(Alignment.BottomEnd))
     }
 }
@@ -218,24 +296,40 @@ private fun PdfPage(
     widthPx: Int,
     heightPx: Int,
     aspect: Float,
+    scale: Float,
+    hits: List<PdfMatch>,
+    current: PdfMatch?,
     night: Boolean,
     modifier: Modifier,
 ) {
-    val target = renderWidth(widthPx, aspect)
-    var image by remember(session, index) { mutableStateOf<ImageBitmap?>(session.best(index)) }
-    LaunchedEffect(session, index, target) {
-        session.cached(index, target)?.let {
-            image = it
-            return@LaunchedEffect
-        }
-        if (image != null) delay(RERENDER_DELAY_MS)
-        session.render(index, target)?.let { image = it }
-    }
+    val image = rememberPageImage(session, index, renderWidth(widthPx, aspect))
     Box(
         modifier
             .exactSize(widthPx, heightPx)
             .shadow(3.dp, RoundedCornerShape(2.dp))
-            .background(if (night) NIGHT_PAPER else Color.White),
+            .background(if (night) NIGHT_PAPER else Color.White)
+            .drawWithContent {
+                drawContent()
+                if (hits.isEmpty()) return@drawWithContent
+                val pad = 1.5f * scale
+                // Multiply keeps the ink readable through the marker on white paper.
+                val blend = if (night) BlendMode.SrcOver else BlendMode.Multiply
+                for (hit in hits) {
+                    val color = when {
+                        hit == current -> if (night) CURRENT_HIT.copy(alpha = 0.55f) else CURRENT_HIT
+                        night -> HIT.copy(alpha = 0.4f)
+                        else -> HIT
+                    }
+                    for (r in hit.rects) {
+                        drawRect(
+                            color,
+                            topLeft = Offset(r.left * scale - pad, r.top * scale - pad),
+                            size = Size((r.right - r.left) * scale + 2 * pad, (r.bottom - r.top) * scale + 2 * pad),
+                            blendMode = blend,
+                        )
+                    }
+                }
+            },
     ) {
         image?.let {
             Image(
@@ -250,8 +344,27 @@ private fun PdfPage(
     }
 }
 
+/**
+ * The best rendering of a page for [targetWidth]: whatever is already in memory at once, then a
+ * fresh one at the right size. When something is already shown, waits a beat first, so a
+ * moving pinch doesn't queue a render for every frame.
+ */
+@Composable
+internal fun rememberPageImage(session: PdfSession, index: Int, targetWidth: Int): ImageBitmap? {
+    var image by remember(session, index) { mutableStateOf(session.best(index)) }
+    LaunchedEffect(session, index, targetWidth) {
+        session.cached(index, targetWidth)?.let {
+            image = it
+            return@LaunchedEffect
+        }
+        if (image != null) delay(RERENDER_DELAY_MS)
+        session.render(index, targetWidth)?.let { image = it }
+    }
+    return image
+}
+
 /** Render widths step in 128 px buckets, so a pinch re-renders a few times rather than every frame. */
-private fun renderWidth(widthPx: Int, aspect: Float): Int {
+internal fun renderWidth(widthPx: Int, aspect: Float): Int {
     val bucket = (widthPx + 127) / 128 * 128
     val maxByPixels = sqrt(MAX_PAGE_PIXELS / aspect).toInt()
     return min(bucket, maxByPixels).coerceAtLeast(64)
@@ -330,15 +443,22 @@ private fun PdfProblem(reason: PdfOpenException.Reason) {
     }
 }
 
-private val NIGHT_PAPER = Color(0xFF1E1F1E)
+private val HIT = Color(0xFFFFE066)
+private val CURRENT_HIT = Color(0xFFFFA94D)
 
-/** Night pages: inverts ink and paper, landing on soft grey-on-charcoal rather than harsh white-on-black. */
-private val NIGHT_FILTER = ColorFilter.colorMatrix(
+internal val NIGHT_PAPER = Color(0xFF1E1F1E)
+
+/**
+ * Night pages: inverts brightness but keeps hue (inversion followed by a 180° hue rotation), so
+ * green headings stay green and charts keep their colours. Paper lands on charcoal, ink on soft
+ * grey, rather than harsh white-on-black.
+ */
+internal val NIGHT_FILTER = ColorFilter.colorMatrix(
     ColorMatrix(
         floatArrayOf(
-            -0.84f, 0f, 0f, 0f, 245f,
-            0f, -0.84f, 0f, 0f, 245f,
-            0f, 0f, -0.84f, 0f, 245f,
+            0.482f, -1.201f, -0.121f, 0f, 245f,
+            -0.358f, -0.361f, -0.121f, 0f, 245f,
+            -0.358f, -1.201f, 0.719f, 0f, 245f,
             0f, 0f, 0f, 1f, 0f,
         ),
     ),
