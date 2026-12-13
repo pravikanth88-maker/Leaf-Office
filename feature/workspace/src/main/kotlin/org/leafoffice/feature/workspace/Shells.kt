@@ -65,6 +65,7 @@ internal fun TabletSuite(state: WorkspaceState, ui: WorkspaceUi, actions: Worksp
                 Modifier
                     .weight(1f)
                     .fillMaxWidth(),
+                onCloseSplit = actions.closeSplit,
             )
             AnimatedVisibility(chrome, enter = chromeEnter, exit = chromeExit) {
                 Surface(color = MaterialTheme.colorScheme.surface) {
@@ -129,6 +130,7 @@ internal fun PhoneWorkspace(state: WorkspaceState, ui: WorkspaceUi, actions: Wor
                 Modifier
                     .weight(1f)
                     .fillMaxWidth(),
+                onCloseSplit = actions.closeSplit,
             )
             AnimatedVisibility(chrome, enter = chromeEnter, exit = chromeExit) {
                 Surface(

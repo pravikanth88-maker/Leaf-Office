@@ -16,4 +16,22 @@ data class DocumentRef(
     val name: String,
     val kind: FileKind,
     val detail: String,
+    val readingMode: Boolean = false,
+)
+
+/** A book (EPUB or PDF) saved in the user's Library catalogue with an extracted cover thumbnail. */
+data class LibraryBook(
+    val doc: DocumentRef,
+    val coverPath: String? = null,
+    val readingMode: Boolean = true,
+    val author: String = "",
+    val series: String = "",
+)
+
+/** A curated group or series of books (e.g. a folder import or user-created shelf). */
+data class BookCollection(
+    val id: String,
+    val name: String,
+    val author: String = "",
+    val bookUris: List<String> = emptyList(),
 )

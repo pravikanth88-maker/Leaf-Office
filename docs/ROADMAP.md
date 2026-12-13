@@ -3,11 +3,12 @@
 | Version | Scope |
 |---|---|
 | **v0.1** | App shell, design system, home with recent files, Rust core bridge, PDF reader (zoom, search, thumbnails, night mode, tablet two-pane) |
+| v0.1.x / Next Sprint | CSV & plain-text viewer, Excel (`.xlsx`/`.ods`) grid via `calamine`, PDF highlighting/notes/signing (Android 15+), Dock multi-format & split-screen, Compiz-style burn-to-close shader |
 | v0.2 | PDF tools: highlight, notes, ink, signatures, forms, merge/split/rotate/reorder pages |
 | v0.3 | Spreadsheets: open/edit xlsx and csv, ~100 common formulas, save as xlsx |
-| v0.4 | Documents: open docx with good fidelity |
-| v0.5 | Documents: edit text, styles, lists, tables, images |
-| Later | Own PDF renderer replaces PDFium, OCR (Tesseract), camera scan, presentations (view), desktop app |
+| v0.4 | Documents: open docx with good fidelity; e-reader mode (EPUB & reflowable formats) |
+| v0.5 | Documents: edit text, styles, lists, tables, images; cross-format "Save As" / transform |
+| Later | Own PDF renderer replaces PDFium (plus PDF table/image extraction to Excel/Word & image-to-PDF creation), **Library Bank/Broker Statement auto-picker** (folder watch via SAF on Android / filesystem on Desktop, password-protected PDF handling, transaction table extraction → Excel/CSV, local financial analytics engine), OCR (Tesseract), camera scan, presentations (view), desktop app |
 
 v0.1 status: the PDF reader opens, scrolls, pinch/double-tap zooms, counts pages, searches
 (highlighting every hit), shows thumbnails (tablet rail, phone grid) and has a hue-preserving

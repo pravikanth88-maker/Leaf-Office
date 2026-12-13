@@ -40,8 +40,11 @@ object LeafMotion {
     /** Immediate feedback (press, toggle): very stiff, no bounce. */
     fun <T> quick(): FiniteAnimationSpec<T> = spring(dampingRatio = 1f, stiffness = 1500f)
 
+    /** Tactile press feedback: quick enough to feel instant, soft enough to be seen on tablets. */
+    fun <T> press(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.82f, stiffness = 900f)
+
     /** Scale applied to pressable surfaces while held. */
-    const val PRESSED_SCALE = 0.965f
+    const val PRESSED_SCALE = 0.95f
 }
 
 internal val LeafShapes = Shapes(

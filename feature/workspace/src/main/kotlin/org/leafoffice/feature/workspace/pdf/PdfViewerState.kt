@@ -18,6 +18,20 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+internal enum class PdfTool { None, Highlight, Draw, Note, Sign }
+
+internal data class PdfStroke(
+    val page: Int,
+    val points: List<Offset>,
+    val isHighlight: Boolean,
+)
+
+internal data class PdfNote(
+    val page: Int,
+    val at: Offset,
+    val text: String,
+)
+
 /** Jumps further than this many screens cut rather than scroll past every page in between. */
 private const val MAX_ANIMATED_SCREENS = 3
 
@@ -34,6 +48,11 @@ internal class PdfViewerState {
 
     var thumbnailsOpen by mutableStateOf(false)
     var searchOpen by mutableStateOf(false)
+    var twoPageMode by mutableStateOf(false)
+    var activeTool by mutableStateOf(PdfTool.None)
+    val strokes = mutableStateListOf<PdfStroke>()
+    val notes = mutableStateListOf<PdfNote>()
+    var pendingNote by mutableStateOf<Pair<Int, Offset>?>(null)
     var query by mutableStateOf("")
     val matches = mutableStateListOf<PdfMatch>()
     var currentMatch by mutableIntStateOf(-1)
@@ -105,6 +124,11 @@ internal class PdfViewerState {
             list.scrollToItem(index, (landing - l.itemTop(index)).roundToInt())
         }
         list.animateScrollBy(top - scrollTop(l), tween(380))
+    }
+
+    fun undoAnnotation() {
+        if (strokes.isNotEmpty()) strokes.removeAt(strokes.lastIndex)
+        else if (notes.isNotEmpty()) notes.removeAt(notes.lastIndex)
     }
 
     fun closeSearch() {

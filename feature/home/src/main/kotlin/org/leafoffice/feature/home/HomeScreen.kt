@@ -1,14 +1,23 @@
 package org.leafoffice.feature.home
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,57 +30,81 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.BrightnessAuto
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.ui.Alignment
-import org.leafoffice.core.data.ThemeMode
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import org.leafoffice.core.designsystem.component.ActionTile
-import org.leafoffice.core.designsystem.component.EmptyState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
+import org.leafoffice.core.data.AppPalette
+import org.leafoffice.core.data.TextSize
+import org.leafoffice.core.data.ThemeMode
+import org.leafoffice.core.designsystem.component.ActionTile
+import org.leafoffice.core.designsystem.component.EmptyState
 import org.leafoffice.core.designsystem.component.FileRow
-import org.leafoffice.core.model.DocumentRef
-import org.leafoffice.core.model.FileKind
-import org.leafoffice.core.designsystem.component.PrivacyChip
 import org.leafoffice.core.designsystem.component.SectionHeader
+import org.leafoffice.core.designsystem.component.pressScale
 import org.leafoffice.core.designsystem.theme.LeafMotion
+import org.leafoffice.core.designsystem.theme.LeafPalette
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.core.designsystem.theme.LeafTheme
+import org.leafoffice.core.model.DocumentRef
+import org.leafoffice.core.model.FileKind
 
 private object Mime {
     const val PDF = "application/pdf"
@@ -82,27 +115,40 @@ private object Mime {
     const val XLS = "application/vnd.ms-excel"
     const val ODT = "application/vnd.oasis.opendocument.text"
     const val ODS = "application/vnd.oasis.opendocument.spreadsheet"
+    const val EPUB = "application/epub+zip"
     const val CSV = "text/csv"
     const val CSV_ALT = "text/comma-separated-values"
     const val TEXT = "text/plain"
 
-    val ALL = arrayOf(PDF, DOCX, XLSX, PPTX, DOC, XLS, ODT, ODS, CSV, CSV_ALT, TEXT)
-    val DOCUMENTS = arrayOf(DOCX, DOC, ODT)
+    val ALL = arrayOf(PDF, DOCX, XLSX, PPTX, DOC, XLS, ODT, ODS, EPUB, CSV, CSV_ALT, TEXT)
+    val DOCUMENTS = arrayOf(DOCX, DOC, ODT, EPUB)
     val SHEETS = arrayOf(XLSX, XLS, ODS, CSV, CSV_ALT)
 }
 
-private val DOCK_CLEARANCE = 104.dp
+private enum class HomeDestination(val label: String) {
+    Home("Home"),
+    Office("Office"),
+    Library("Library"),
+}
+
+private enum class OfficeFilter(val label: String, val kind: FileKind?) {
+    All("All", null),
+    Pdf("PDF", FileKind.Pdf),
+    Docs("Docs", FileKind.Document),
+    Sheets("Sheets", FileKind.Spreadsheet),
+    Text("Text", FileKind.Text),
+}
 
 private data class StartAction(val title: String, val subtitle: String, val kind: FileKind, val mimeTypes: Array<String>)
 
 private val startActions = listOf(
-    StartAction("PDF", "Read, search and annotate", FileKind.Pdf, arrayOf(Mime.PDF)),
-    StartAction("Documents", "Word and OpenDocument", FileKind.Document, Mime.DOCUMENTS),
-    StartAction("Spreadsheets", "Excel, CSV and ODS", FileKind.Spreadsheet, Mime.SHEETS),
+    StartAction("PDF", "Read, search & annotate", FileKind.Pdf, arrayOf(Mime.PDF)),
+    StartAction("Documents", "Word & OpenDocument", FileKind.Document, Mime.DOCUMENTS),
+    StartAction("Spreadsheets", "Excel, CSV & ODS", FileKind.Spreadsheet, Mime.SHEETS),
     StartAction("Text", "Plain-text notes", FileKind.Text, arrayOf(Mime.TEXT)),
 )
 
-/** Stateful entry point: wires the ViewModel, the system file picker and incoming "Open with" intents. */
+/** Stateful entry point: wires the ViewModel, system file/folder pickers, and incoming intents. */
 @Composable
 fun HomeRoute(
     incomingUri: Uri?,
@@ -114,6 +160,24 @@ fun HomeRoute(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::open)
     }
+    val bookPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::addBookToLibrary)
+    }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        treeUri?.let(viewModel::addFolderToLibrary)
+    }
+    val downloadsFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        treeUri?.let(viewModel::linkDownloadsFolder)
+    }
+
+    state.pendingLibraryBook?.let { (doc, _) ->
+        ReadingModePromptDialog(
+            doc = doc,
+            onChoose = viewModel::confirmLibraryBook,
+            onDismiss = viewModel::dismissLibraryPrompt,
+        )
+    }
+
     LaunchedEffect(incomingUri) {
         if (incomingUri != null) {
             viewModel.open(incomingUri)
@@ -126,16 +190,34 @@ fun HomeRoute(
             viewModel.onOpenedHandled()
         }
     }
+
     HomeScreen(
         state = state,
         onOpen = { mimeTypes -> picker.launch(mimeTypes) },
+        onAddBook = { bookPicker.launch(arrayOf(Mime.PDF, Mime.EPUB)) },
+        onAddFolder = { folderPicker.launch(null) },
+        onLinkDownloads = { downloadsFolderPicker.launch(null) },
+        onRefreshDownloads = viewModel::refreshDownloads,
+        onCreateCollection = viewModel::createCollection,
+        onAddBookToCollection = viewModel::addBookToCollection,
+        onRemoveBookFromCollection = viewModel::removeBookFromCollection,
+        onDeleteCollection = viewModel::deleteCollection,
+        onUpdateBookMetadata = viewModel::updateBookMetadata,
+        onSortByTitle = viewModel::sortLibraryByTitle,
+        onSortByFormat = viewModel::sortLibraryByFormat,
         onRecentClick = onOpenDocument,
+        onRemoveBook = viewModel::removeLibraryBook,
+        onRemoveRecent = viewModel::removeRecent,
+        onRemoveRecents = viewModel::removeRecents,
+        onMoveRecent = viewModel::moveRecent,
         onMessageShown = viewModel::onMessageShown,
         onThemeChange = viewModel::setTheme,
+        onPaletteChange = viewModel::setPalette,
+        onTextSizeChange = viewModel::setTextSize,
     )
 }
 
-/** Stateless home screen. Adapts between one column (phones) and two panes (tablets, unfolded). */
+/** Adaptive Home shell: NavigationRail on tablets, NavigationBar on phones, split between Office & Library. */
 @Composable
 fun HomeScreen(
     state: HomeUiState,
@@ -143,10 +225,52 @@ fun HomeScreen(
     onRecentClick: (DocumentRef, Rect?) -> Unit,
     onMessageShown: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit = {},
+    onPaletteChange: (AppPalette) -> Unit = {},
+    onTextSizeChange: (TextSize) -> Unit = {},
+    onAddBook: () -> Unit = {},
+    onAddFolder: () -> Unit = {},
+    onLinkDownloads: () -> Unit = {},
+    onRefreshDownloads: () -> Unit = {},
+    onCreateCollection: (String, String) -> Unit = { _, _ -> },
+    onAddBookToCollection: (String, String) -> Unit = { _, _ -> },
+    onRemoveBookFromCollection: (String, String) -> Unit = { _, _ -> },
+    onDeleteCollection: (String) -> Unit = {},
+    onUpdateBookMetadata: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onSortByTitle: () -> Unit = {},
+    onSortByFormat: () -> Unit = {},
+    onRemoveBook: (String) -> Unit = {},
+    onRemoveRecent: (DocumentRef) -> Unit = {},
+    onRemoveRecents: (Set<String>) -> Unit = {},
+    onMoveRecent: (Int, Int) -> Unit = { _, _ -> },
 ) {
     val snackbar = remember { SnackbarHostState() }
-    // The header is shared by every layout; give it the theme callback without threading it through each.
-    val header: @Composable () -> Unit = { Header(state, onOpen, onThemeChange) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var destination by remember { mutableStateOf(HomeDestination.Home) }
+
+    var pendingImageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { outUri ->
+        val images = pendingImageUris
+        pendingImageUris = emptyList()
+        if (outUri == null || images.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = createPdfFromImages(context, images, outUri)
+            snackbar.showSnackbar(
+                if (ok) "Created PDF from ${images.size} image(s)" else "Could not create PDF from those images",
+            )
+        }
+    }
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            pendingImageUris = uris
+            savePdfLauncher.launch("Images_${System.currentTimeMillis() / 1000}.pdf")
+        }
+    }
+
     LaunchedEffect(state.message) {
         state.message?.let {
             snackbar.showSnackbar(it)
@@ -154,225 +278,560 @@ fun HomeScreen(
         }
     }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { insets ->
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            when {
-                maxWidth >= 840.dp -> TwoPaneHome(state, header, onOpen, onRecentClick, insets)
-                maxWidth >= 600.dp -> SinglePaneHome(state, header, onOpen, onRecentClick, insets, LeafSpacing.pageMedium, tilesPerRow = 4)
-                else -> SinglePaneHome(state, header, onOpen, onRecentClick, insets, LeafSpacing.pageCompact, tilesPerRow = 2)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar {
+                        NavigationBarItem(
+                            selected = destination == HomeDestination.Home,
+                            onClick = { destination = HomeDestination.Home },
+                            icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                            label = { Text(HomeDestination.Home.label) },
+                        )
+                        NavigationBarItem(
+                            selected = destination == HomeDestination.Office,
+                            onClick = { destination = HomeDestination.Office },
+                            icon = { Icon(Icons.Rounded.Description, contentDescription = null) },
+                            label = { Text(HomeDestination.Office.label) },
+                        )
+                        NavigationBarItem(
+                            selected = destination == HomeDestination.Library,
+                            onClick = { destination = HomeDestination.Library },
+                            icon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null) },
+                            label = { Text(HomeDestination.Library.label) },
+                        )
+                    }
+                }
+            },
+            floatingActionButton = {
+                if (!useRail) {
+                    FloatingActionButton(
+                        onClick = {
+                            if (destination == HomeDestination.Library) onAddBook() else onOpen(Mime.ALL)
+                        },
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = if (destination == HomeDestination.Library) "Add book" else "Open file")
+                    }
+                }
+            },
+        ) { insets ->
+            Row(Modifier.fillMaxSize()) {
+                if (useRail) {
+                    NavigationRail(
+                        header = {
+                            FloatingActionButton(
+                                onClick = {
+                                    if (destination == HomeDestination.Library) onAddBook() else onOpen(Mime.ALL)
+                                },
+                                modifier = Modifier.padding(top = LeafSpacing.m, bottom = LeafSpacing.l),
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = if (destination == HomeDestination.Library) "Add book" else "Open file")
+                            }
+                        },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        NavigationRailItem(
+                            selected = destination == HomeDestination.Home,
+                            onClick = { destination = HomeDestination.Home },
+                            icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                            label = { Text(HomeDestination.Home.label) },
+                        )
+                        NavigationRailItem(
+                            selected = destination == HomeDestination.Office,
+                            onClick = { destination = HomeDestination.Office },
+                            icon = { Icon(Icons.Rounded.Description, contentDescription = null) },
+                            label = { Text(HomeDestination.Office.label) },
+                        )
+                        NavigationRailItem(
+                            selected = destination == HomeDestination.Library,
+                            onClick = { destination = HomeDestination.Library },
+                            icon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null) },
+                            label = { Text(HomeDestination.Library.label) },
+                        )
+                    }
+                }
+
+                AnimatedContent(
+                    targetState = destination,
+                    transitionSpec = { fadeIn(LeafMotion.standard()) togetherWith fadeOut(LeafMotion.quick()) },
+                    label = "homeDestination",
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                ) { tab ->
+                    when (tab) {
+                        HomeDestination.Home -> HomeDashboardContent(
+                            state = state,
+                            onAddFile = { onOpen(Mime.ALL) },
+                            onOpenDocument = onRecentClick,
+                            onLinkDownloads = onLinkDownloads,
+                            onRefreshDownloads = onRefreshDownloads,
+                            onThemeChange = onThemeChange,
+                            onPaletteChange = onPaletteChange,
+                            onTextSizeChange = onTextSizeChange,
+                            contentPadding = insets,
+                        )
+                        HomeDestination.Office -> OfficeWorkspaceContent(
+                            state = state,
+                            onOpen = onOpen,
+                            onImagesToPdf = { imagePicker.launch(arrayOf("image/*")) },
+                            onRecentClick = onRecentClick,
+                            onRemoveRecent = onRemoveRecent,
+                            onRemoveRecents = onRemoveRecents,
+                            onMoveRecent = onMoveRecent,
+                            onThemeChange = onThemeChange,
+                            onPaletteChange = onPaletteChange,
+                            onTextSizeChange = onTextSizeChange,
+                            contentPadding = insets,
+                        )
+                        HomeDestination.Library -> LibraryContent(
+                            books = state.library,
+                            collections = state.collections,
+                            onAddBook = onAddBook,
+                            onAddFolder = onAddFolder,
+                            onCreateCollection = onCreateCollection,
+                            onAddBookToCollection = onAddBookToCollection,
+                            onRemoveBookFromCollection = onRemoveBookFromCollection,
+                            onDeleteCollection = onDeleteCollection,
+                            onUpdateBookMetadata = onUpdateBookMetadata,
+                            onSortByTitle = onSortByTitle,
+                            onSortByFormat = onSortByFormat,
+                            onOpenBook = onRecentClick,
+                            onRemoveBook = onRemoveBook,
+                            contentPadding = insets,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SinglePaneHome(
+private fun OfficeWorkspaceContent(
     state: HomeUiState,
-    header: @Composable () -> Unit,
     onOpen: (Array<String>) -> Unit,
+    onImagesToPdf: () -> Unit,
     onRecentClick: (DocumentRef, Rect?) -> Unit,
-    insets: PaddingValues,
-    margin: Dp,
-    tilesPerRow: Int,
+    onRemoveRecent: (DocumentRef) -> Unit,
+    onRemoveRecents: (Set<String>) -> Unit,
+    onMoveRecent: (Int, Int) -> Unit,
+    onThemeChange: (ThemeMode) -> Unit,
+    onPaletteChange: (AppPalette) -> Unit,
+    onTextSizeChange: (TextSize) -> Unit,
+    contentPadding: PaddingValues,
 ) {
-    LazyColumn(
-        contentPadding = PaddingValues(
-            start = margin,
-            end = margin,
-            top = insets.calculateTopPadding() + LeafSpacing.xl,
-            // Room for the dock of minimized documents.
-            bottom = insets.calculateBottomPadding() + DOCK_CLEARANCE,
-        ),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        item(key = "header", contentType = "header") { header() }
-        item(key = "start-title", contentType = "section") { SectionHeader("Start") }
-        startActions.chunked(tilesPerRow).forEachIndexed { index, row ->
-            item(key = "tiles-$index", contentType = "tiles") { TileRow(row, onOpen) }
-        }
-        item(key = "recent-title", contentType = "section") { SectionHeader("Recent") }
-        recentItems(state.recents, onRecentClick)
-    }
-}
+    var search by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(OfficeFilter.All) }
+    var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val selectionMode = selectedUris.isNotEmpty()
+    val haptics = LocalHapticFeedback.current
 
-@Composable
-private fun TwoPaneHome(
-    state: HomeUiState,
-    header: @Composable () -> Unit,
-    onOpen: (Array<String>) -> Unit,
-    onRecentClick: (DocumentRef, Rect?) -> Unit,
-    insets: PaddingValues,
-) {
-    Row(
-        Modifier
-            .fillMaxSize()
-            .padding(
-                start = LeafSpacing.pageExpanded,
-                end = LeafSpacing.pageExpanded,
-                top = insets.calculateTopPadding() + LeafSpacing.xl,
-                bottom = insets.calculateBottomPadding() + LeafSpacing.xl,
-            ),
-        horizontalArrangement = Arrangement.spacedBy(LeafSpacing.xxl),
-    ) {
+    BackHandler(enabled = selectionMode) { selectedUris = emptySet() }
+
+    val filteredRecents = remember(state.recents, search, filter) {
+        state.recents.filter { doc ->
+            val matchesSearch = search.isBlank() || doc.name.contains(search, ignoreCase = true)
+            val matchesFilter = filter.kind == null || doc.kind == filter.kind
+            matchesSearch && matchesFilter
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val margin = if (maxWidth >= 840.dp) LeafSpacing.pageExpanded else LeafSpacing.pageCompact
+        val tilesPerRow = if (maxWidth >= 600.dp) 4 else 2
+
         Column(
             Modifier
-                .weight(0.42f)
-                .verticalScroll(rememberScrollState()),
+                .fillMaxSize()
+                .widthIn(max = 1200.dp)
+                .padding(top = contentPadding.calculateTopPadding()),
         ) {
-            header()
-            SectionHeader("Start")
-            startActions.chunked(2).forEach { row ->
-                TileRow(row, onOpen)
+            if (selectionMode) {
+                // Contextual multi-select bar
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = margin, vertical = LeafSpacing.s),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { selectedUris = emptySet() }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Cancel selection")
+                        }
+                        Text(
+                            "${selectedUris.size} selected",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = {
+                            onRemoveRecents(selectedUris)
+                            selectedUris = emptySet()
+                        }) {
+                            Icon(Icons.Outlined.Delete, contentDescription = "Remove selected", tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            } else {
+                // Clean Drive-style workspace header
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = margin, vertical = LeafSpacing.s),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Leaf Office", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                    AppearanceButton(
+                        theme = state.theme,
+                        palette = state.palette,
+                        textSize = state.textSize,
+                        onThemeChange = onThemeChange,
+                        onPaletteChange = onPaletteChange,
+                        onTextSizeChange = onTextSizeChange,
+                    )
+                }
             }
-        }
-        Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier
-                .weight(0.58f)
-                .fillMaxHeight(),
-        ) {
-            LazyColumn(
-                contentPadding = PaddingValues(
-                    start = LeafSpacing.xl,
-                    end = LeafSpacing.xl,
-                    top = LeafSpacing.s,
-                    bottom = DOCK_CLEARANCE,
-                ),
-            ) {
-                item(key = "recent-title", contentType = "section") { SectionHeader("Recent") }
-                recentItems(state.recents, onRecentClick)
-            }
-        }
-    }
-}
 
-@Composable
-private fun Header(state: HomeUiState, onOpen: (Array<String>) -> Unit, onThemeChange: (ThemeMode) -> Unit) {
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            PrivacyChip("Offline · No ads · No tracking")
-            Spacer(Modifier.weight(1f))
-            ThemeButton(state.theme, onThemeChange)
-        }
-        Spacer(Modifier.height(LeafSpacing.l))
-        Text("Leaf Office", style = MaterialTheme.typography.displaySmall)
-        Spacer(Modifier.height(LeafSpacing.xs))
-        Text(
-            "Your documents, PDFs and spreadsheets. Nothing else.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(LeafSpacing.xl))
-        Button(
-            onClick = { onOpen(Mime.ALL) },
-            shape = MaterialTheme.shapes.large,
-            contentPadding = PaddingValues(horizontal = LeafSpacing.xl, vertical = LeafSpacing.l),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(LeafSpacing.s))
-            Text("Open a file", style = MaterialTheme.typography.labelLarge)
-        }
-        AnimatedVisibility(
-            visible = state.isOpening,
-            enter = fadeIn(LeafMotion.standard()) + expandVertically(LeafMotion.standard()),
-            exit = fadeOut(LeafMotion.standard()) + shrinkVertically(LeafMotion.standard()),
-        ) {
-            LinearProgressIndicator(
-                Modifier
+            // Search bar
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = LeafSpacing.m),
-            )
-        }
-    }
-}
+                    .padding(horizontal = margin, vertical = LeafSpacing.xs),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = LeafSpacing.m, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(LeafSpacing.s))
+                    BasicTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = MaterialTheme.typography.bodyMedium.fontSize),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        decorationBox = { inner ->
+                            Box(Modifier.fillMaxWidth()) {
+                                if (search.isEmpty()) {
+                                    Text(
+                                        "Search recent documents",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (search.isNotEmpty()) {
+                        IconButton(onClick = { search = "" }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
 
-/** System, light or dark; remembered on the device. */
-@Composable
-private fun ThemeButton(theme: ThemeMode, onThemeChange: (ThemeMode) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) {
-            Icon(theme.icon(), contentDescription = "Theme: ${theme.label()}")
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            ThemeMode.entries.forEach { mode ->
-                DropdownMenuItem(
-                    text = { Text(mode.label()) },
-                    leadingIcon = { Icon(mode.icon(), contentDescription = null) },
-                    trailingIcon = { if (mode == theme) Icon(Icons.Rounded.Check, contentDescription = "Selected") },
-                    onClick = {
-                        open = false
-                        onThemeChange(mode)
-                    },
+            AnimatedVisibility(
+                visible = state.isOpening,
+                enter = fadeIn(LeafMotion.standard()) + expandVertically(LeafMotion.standard()),
+                exit = fadeOut(LeafMotion.standard()) + shrinkVertically(LeafMotion.standard()),
+            ) {
+                LinearProgressIndicator(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = margin, vertical = LeafSpacing.xs),
                 )
             }
+
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    start = margin,
+                    end = margin,
+                    top = LeafSpacing.s,
+                    bottom = contentPadding.calculateBottomPadding() + 96.dp,
+                ),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
+                item(key = "filter-chips") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(LeafSpacing.s),
+                        modifier = Modifier.padding(bottom = LeafSpacing.m),
+                    ) {
+                        items(OfficeFilter.entries) { f ->
+                            FilterChip(
+                                selected = filter == f,
+                                onClick = { filter = f },
+                                label = { Text(f.label) },
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = false,
+                                onClick = onImagesToPdf,
+                                leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Img → PDF") },
+                            )
+                        }
+                    }
+                }
+
+                item(key = "start-title") { SectionHeader("Browse") }
+                startActions.chunked(tilesPerRow).forEachIndexed { index, row ->
+                    item(key = "tiles-$index") {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(LeafSpacing.m),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = LeafSpacing.m),
+                        ) {
+                            row.forEach { action ->
+                                ActionTile(
+                                    title = action.title,
+                                    subtitle = action.subtitle,
+                                    kind = action.kind,
+                                    onClick = { onOpen(action.mimeTypes) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item(key = "recent-title") { SectionHeader("Recent") }
+                if (filteredRecents.isEmpty()) {
+                    item(key = "empty") {
+                        EmptyState(
+                            title = if (state.recents.isEmpty()) "No recent files" else "No matching files",
+                            body = if (state.recents.isEmpty()) "Files you open appear here. Nothing leaves your device." else "Try another filter or search term.",
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                } else {
+                    items(filteredRecents, key = { it.uri }) { file ->
+                        var bounds by remember { mutableStateOf<Rect?>(null) }
+                        val idxInAll = state.recents.indexOfFirst { it.uri == file.uri }
+                        val isSelected = file.uri in selectedUris
+                        FileRow(
+                            name = file.name,
+                            detail = file.detail,
+                            kind = file.kind,
+                            selected = isSelected,
+                            onClick = {
+                                if (selectionMode) {
+                                    selectedUris = if (isSelected) selectedUris - file.uri else selectedUris + file.uri
+                                } else {
+                                    onRecentClick(file, bounds)
+                                }
+                            },
+                            onDelete = { onRemoveRecent(file) },
+                            onMoveUp = if (idxInAll > 0) ({ onMoveRecent(idxInAll, idxInAll - 1) }) else null,
+                            onMoveDown = if (idxInAll in 0 until state.recents.lastIndex) ({ onMoveRecent(idxInAll, idxInAll + 1) }) else null,
+                            modifier = Modifier
+                                .combinedClickable(
+                                    onClick = {
+                                        if (selectionMode) {
+                                            selectedUris = if (isSelected) selectedUris - file.uri else selectedUris + file.uri
+                                        } else {
+                                            onRecentClick(file, bounds)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        selectedUris = selectedUris + file.uri
+                                    },
+                                )
+                                .animateItem(
+                                    fadeInSpec = LeafMotion.standard(),
+                                    placementSpec = LeafMotion.emphasized(),
+                                    fadeOutSpec = LeafMotion.standard(),
+                                )
+                                .padding(bottom = LeafSpacing.s)
+                                .onGloballyPositioned { bounds = it.boundsInRoot() },
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
-private fun ThemeMode.label() = when (this) {
-    ThemeMode.System -> "Match system"
-    ThemeMode.Light -> "Light"
-    ThemeMode.Dark -> "Dark"
+/** Tonal Appearance button + medium floating card for theme, palette, and text size. */
+@Composable
+internal fun AppearanceButton(
+    theme: ThemeMode,
+    palette: AppPalette,
+    textSize: TextSize,
+    onThemeChange: (ThemeMode) -> Unit,
+    onPaletteChange: (AppPalette) -> Unit,
+    onTextSizeChange: (TextSize) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = LocalHapticFeedback.current
+
+    Box {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .pressScale(interaction, pressedScale = 0.92f)
+                .clickable(interactionSource = interaction, indication = ripple()) {
+                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    open = !open
+                },
+        ) {
+            Row(
+                Modifier.padding(horizontal = LeafSpacing.m, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Palette, contentDescription = "Appearance", modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Style", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+
+        if (open) {
+            Popup(
+                alignment = Alignment.TopEnd,
+                onDismissRequest = { open = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shadowElevation = 12.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .padding(top = 48.dp)
+                        .width(320.dp),
+                ) {
+                    Column(
+                        Modifier.padding(LeafSpacing.l),
+                        verticalArrangement = Arrangement.spacedBy(LeafSpacing.m),
+                    ) {
+                        Text("Appearance", style = MaterialTheme.typography.titleMedium)
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(LeafSpacing.xs),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            ThemeMode.entries.forEach { mode ->
+                                val selected = mode == theme
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                            onThemeChange(mode)
+                                        },
+                                ) {
+                                    Row(
+                                        Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(mode.icon(), contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            when (mode) {
+                                                ThemeMode.System -> "Auto"
+                                                ThemeMode.Light -> "Light"
+                                                ThemeMode.Dark -> "Dark"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Color", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AppPalette.entries.forEachIndexed { idx, p ->
+                                        val swatch = LeafPalette.entries[idx].swatch
+                                        val selected = p == palette
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = swatch,
+                                            border = if (selected) BorderStroke(2.5.dp, MaterialTheme.colorScheme.onSurface) else null,
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clickable {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                                    onPaletteChange(p)
+                                                },
+                                        ) {}
+                                    }
+                                }
+                            }
+
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text("Text size", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    TextSize.entries.forEach { ts ->
+                                        val selected = ts == textSize
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                            contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                                    onTextSizeChange(ts)
+                                                },
+                                        ) {
+                                            Text(
+                                                when (ts) {
+                                                    TextSize.Small -> "S"
+                                                    TextSize.Default -> "M"
+                                                    TextSize.Large -> "L"
+                                                },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 private fun ThemeMode.icon() = when (this) {
     ThemeMode.System -> Icons.Rounded.BrightnessAuto
     ThemeMode.Light -> Icons.Rounded.LightMode
     ThemeMode.Dark -> Icons.Rounded.DarkMode
-}
-
-@Composable
-private fun TileRow(actions: List<StartAction>, onOpen: (Array<String>) -> Unit) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(LeafSpacing.m),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = LeafSpacing.m),
-    ) {
-        actions.forEach { action ->
-            ActionTile(
-                title = action.title,
-                subtitle = action.subtitle,
-                kind = action.kind,
-                onClick = { onOpen(action.mimeTypes) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-private fun LazyListScope.recentItems(recents: List<DocumentRef>, onRecentClick: (DocumentRef, Rect?) -> Unit) {
-    if (recents.isEmpty()) {
-        item(key = "empty", contentType = "empty") {
-            EmptyState(
-                title = "Nothing here yet",
-                body = "Files you open appear here. Nothing leaves your device.",
-                modifier = Modifier.animateItem(),
-            )
-        }
-    } else {
-        items(recents, key = { it.uri }, contentType = { "file" }) { file ->
-            // Where the row is on screen, so the document window can grow out of it.
-            var bounds by remember { mutableStateOf<Rect?>(null) }
-            FileRow(
-                name = file.name,
-                detail = file.detail,
-                kind = file.kind,
-                onClick = { onRecentClick(file, bounds) },
-                modifier = Modifier
-                    .animateItem(
-                        fadeInSpec = LeafMotion.standard(),
-                        placementSpec = LeafMotion.emphasized(),
-                        fadeOutSpec = LeafMotion.standard(),
-                    )
-                    .padding(bottom = LeafSpacing.s)
-                    .onGloballyPositioned { bounds = it.boundsInRoot() },
-            )
-        }
-    }
 }
 
 @Preview(name = "Phone", widthDp = 400, heightDp = 860)

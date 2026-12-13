@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 @Composable
 fun LeafTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    palette: LeafPalette = LeafPalette.Leaf,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -27,8 +28,8 @@ fun LeafTheme(
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> LeafDarkColors
-        else -> LeafLightColors
+        darkTheme -> darkColorsFor(palette)
+        else -> lightColorsFor(palette)
     }
     CompositionLocalProvider(
         LocalFileKindColors provides if (darkTheme) DarkFileKindColors else LightFileKindColors,

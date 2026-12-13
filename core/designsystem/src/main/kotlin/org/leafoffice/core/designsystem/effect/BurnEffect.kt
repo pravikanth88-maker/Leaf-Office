@@ -91,34 +91,73 @@ float noise(float2 p) {
 float fbm(float2 p) {
     float v = 0.0;
     float a = 0.5;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 4; i++) {
         v += a * noise(p);
-        p *= 2.03;
+        p *= 2.04;
         a *= 0.5;
     }
     return v;
 }
 
+// Compiz/KDE-inspired window burn: upward-licking flame tongues sweep from the bottom edge
+// (biased slightly by origin), with heat-wave shimmer ahead of the front and rising embers.
 half4 main(float2 coord) {
-    // Burn order: distance from the origin, roughened by noise so the front is one ragged line.
-    // Coarse noise bends the front; a little fine noise frays its edge.
-    float n = fbm(coord / 160.0) * 0.7 + fbm(coord / 36.0) * 0.3;
-    float field = distance(coord, origin) / length(size) * 0.82 + n * 0.2;
-    float front = progress * 1.06 - 0.03;
+    float2 uv = coord / max(size, float2(1.0));
+    float2 origUv = origin / max(size, float2(1.0));
+
+    // Upward-scrolling multi-scale flame tongues.
+    float flameScroll = progress * 4.5;
+    float tongues = fbm(float2(coord.x / 95.0, coord.y / 140.0 + flameScroll)) * 0.65
+                  + fbm(float2(coord.x / 28.0, coord.y / 48.0 + flameScroll * 1.8)) * 0.35;
+
+    // Bottom-up sweep (1.0 at bottom -> 0.0 at top) with subtle horizontal bias from close button.
+    float bottomSweep = 1.0 - uv.y;
+    float horizBias = 1.0 - abs(uv.x - origUv.x) * 0.18;
+    float field = bottomSweep * 0.72 * horizBias + tongues * 0.34;
+
+    float front = progress * 1.18 - 0.06;
     float edge = field - front;
+
+    // Rising ember sparks in the already-burnt region.
     if (edge < 0.0) {
-        return half4(0.0);
+        float2 sparkGrid = float2(coord.x / 26.0, (coord.y + progress * 420.0) / 26.0);
+        float2 cell = floor(sparkGrid);
+        float2 cellUv = fract(sparkGrid) - 0.5;
+        float rnd = hash(cell);
+        float spark = 0.0;
+        if (rnd > 0.78) {
+            float2 jitter = float2(hash(cell + 13.7) - 0.5, hash(cell + 29.3) - 0.5) * 0.55;
+            float d = length(cellUv - jitter);
+            float life = smoothstep(-0.28, -0.01, edge);
+            spark = smoothstep(0.18, 0.02, d) * life;
+        }
+        float3 emberCol = mix(float3(1.0, 0.28, 0.02), float3(1.0, 0.85, 0.35), rnd);
+        return half4(half3(emberCol * spark), half(spark * 0.9));
     }
 
-    float4 c = float4(content.eval(coord));
-    const float band = 0.022;
-    float glow = 1.0 - smoothstep(0.0, band, edge);          // 1 right at the fire front
-    float scorch = 1.0 - smoothstep(band, band * 3.0, edge);  // charring just ahead of it
+    // Heat-wave distortion just ahead of the flame front.
+    float heatZone = 1.0 - smoothstep(0.0, 0.14, edge);
+    float2 shimmer = float2(
+        sin(coord.y * 0.08 + progress * 24.0) * 6.0 * heatZone,
+        -cos(coord.x * 0.06 + progress * 18.0) * 3.0 * heatZone
+    );
+    float4 c = float4(content.eval(clamp(coord + shimmer, float2(0.0), size - 1.0)));
 
-    float3 charred = float3(0.22, 0.11, 0.04) * c.a;
-    float3 rgb = mix(c.rgb, charred, scorch * 0.85);
-    float3 fire = mix(float3(0.95, 0.30, 0.02), float3(1.0, 0.86, 0.38), glow * glow);
-    rgb = mix(rgb, fire, glow);
-    return half4(half3(rgb), half(max(c.a, glow)));
+    // Blackbody fire ramp + charred soot band ahead of the flame.
+    float flameWidth = 0.055;
+    float flame = 1.0 - smoothstep(0.0, flameWidth, edge);
+    float scorch = 1.0 - smoothstep(flameWidth, flameWidth * 2.6, edge);
+
+    float3 soot = float3(0.08, 0.04, 0.02) * c.a;
+    float3 rgb = mix(c.rgb, soot, scorch * 0.9);
+
+    float3 redOrange = float3(0.96, 0.22, 0.02);
+    float3 amberYellow = float3(1.0, 0.68, 0.12);
+    float3 whiteHot = float3(1.0, 0.96, 0.72);
+    float3 fire = mix(redOrange, amberYellow, smoothstep(0.15, 0.65, flame));
+    fire = mix(fire, whiteHot, smoothstep(0.65, 1.0, flame));
+
+    rgb = mix(rgb, fire, flame);
+    return half4(half3(rgb), half(max(c.a, flame)));
 }
 """

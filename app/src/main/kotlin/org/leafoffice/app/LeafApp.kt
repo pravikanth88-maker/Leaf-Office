@@ -76,6 +76,10 @@ fun LeafApp(incomingUri: Uri?, onIncomingHandled: () -> Unit) {
                     origin = dockBounds ?: fallbackDock
                     workspace.restore(id)
                 },
+                onRestoreSplit = { primary, secondary ->
+                    origin = dockBounds ?: fallbackDock
+                    workspace.restoreSplit(primary, secondary)
+                },
                 onBoundsChanged = { dockBounds = it },
             )
         }
@@ -84,6 +88,8 @@ fun LeafApp(incomingUri: Uri?, onIncomingHandled: () -> Unit) {
             state = ws,
             originRect = origin,
             onActivate = workspace::activate,
+            onToggleSplit = workspace::toggleSplit,
+            onCloseSplit = workspace::closeSplit,
             onClose = workspace::close,
             onMinimize = {
                 origin = dockBounds ?: fallbackDock

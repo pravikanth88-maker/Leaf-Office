@@ -36,7 +36,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -182,6 +190,38 @@ private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: Worksp
         ) {
             SearchBar(viewer, session.canSearch)
         }
+        AnimatedVisibility(
+            viewer.activeTool != PdfTool.None && !viewer.searchOpen,
+            enter = slideInVertically(LeafMotion.emphasized()) { -it } + fadeIn(LeafMotion.standard()),
+            exit = slideOutVertically(LeafMotion.standard()) { -it } + fadeOut(LeafMotion.quick()),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = LeafSpacing.s),
+        ) {
+            AnnotationToolBar(viewer)
+        }
+        viewer.pendingNote?.let { (pageIdx, at) ->
+            var noteText by remember(pageIdx, at) { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { viewer.pendingNote = null },
+                title = { Text("Add note (Page ${pageIdx + 1})") },
+                text = {
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = { noteText = it },
+                        placeholder = { Text("Write a note...") },
+                        singleLine = false,
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (noteText.isNotBlank()) viewer.notes.add(PdfNote(pageIdx, at, noteText.trim()))
+                        viewer.pendingNote = null
+                    }) { Text("Save") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewer.pendingNote = null }) { Text("Cancel") }
+                },
+            )
+        }
     }
 }
 
@@ -278,6 +318,7 @@ private fun PageList(doc: PdfDocument, session: PdfSession, viewer: PdfViewerSta
                         hits = hits,
                         current = viewer.matches.getOrNull(viewer.currentMatch)?.takeIf { it.page == index },
                         night = night,
+                        viewer = viewer,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = with(density) { layout.gapPx.toDp() }),
@@ -300,34 +341,109 @@ private fun PdfPage(
     hits: List<PdfMatch>,
     current: PdfMatch?,
     night: Boolean,
+    viewer: PdfViewerState,
     modifier: Modifier,
 ) {
     val image = rememberPageImage(session, index, renderWidth(widthPx, aspect))
+    var activePoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    val pageStrokes = viewer.strokes.filter { it.page == index }
+    val pageNotes = viewer.notes.filter { it.page == index }
+    val tool = viewer.activeTool
+
     Box(
         modifier
             .exactSize(widthPx, heightPx)
             .shadow(3.dp, RoundedCornerShape(2.dp))
             .background(if (night) NIGHT_PAPER else Color.White)
-            .drawWithContent {
-                drawContent()
-                if (hits.isEmpty()) return@drawWithContent
-                val pad = 1.5f * scale
-                // Multiply keeps the ink readable through the marker on white paper.
-                val blend = if (night) BlendMode.SrcOver else BlendMode.Multiply
-                for (hit in hits) {
-                    val color = when {
-                        hit == current -> if (night) CURRENT_HIT.copy(alpha = 0.55f) else CURRENT_HIT
-                        night -> HIT.copy(alpha = 0.4f)
-                        else -> HIT
+            .then(
+                if (tool == PdfTool.Note) {
+                    Modifier.pointerInput(index, tool) {
+                        detectTapGestures { offset ->
+                            val norm = Offset(
+                                (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
+                                (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f),
+                            )
+                            viewer.pendingNote = index to norm
+                        }
                     }
-                    for (r in hit.rects) {
-                        drawRect(
-                            color,
-                            topLeft = Offset(r.left * scale - pad, r.top * scale - pad),
-                            size = Size((r.right - r.left) * scale + 2 * pad, (r.bottom - r.top) * scale + 2 * pad),
-                            blendMode = blend,
+                } else if (tool == PdfTool.Highlight || tool == PdfTool.Draw || tool == PdfTool.Sign) {
+                    Modifier.pointerInput(index, tool) {
+                        detectDragGestures(
+                            onDragStart = { start ->
+                                val norm = Offset(
+                                    (start.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
+                                    (start.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f),
+                                )
+                                activePoints = listOf(norm)
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                val norm = Offset(
+                                    (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
+                                    (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f),
+                                )
+                                activePoints = activePoints + norm
+                            },
+                            onDragEnd = {
+                                if (activePoints.size >= 2) {
+                                    viewer.strokes.add(
+                                        PdfStroke(index, activePoints, isHighlight = tool == PdfTool.Highlight),
+                                    )
+                                }
+                                activePoints = emptyList()
+                            },
+                            onDragCancel = { activePoints = emptyList() },
                         )
                     }
+                } else Modifier,
+            )
+            .drawWithContent {
+                drawContent()
+                val blend = if (night) BlendMode.SrcOver else BlendMode.Multiply
+                if (hits.isNotEmpty()) {
+                    val pad = 1.5f * scale
+                    for (hit in hits) {
+                        val color = when {
+                            hit == current -> if (night) CURRENT_HIT.copy(alpha = 0.55f) else CURRENT_HIT
+                            night -> HIT.copy(alpha = 0.4f)
+                            else -> HIT
+                        }
+                        for (r in hit.rects) {
+                            drawRect(
+                                color,
+                                topLeft = Offset(r.left * scale - pad, r.top * scale - pad),
+                                size = Size((r.right - r.left) * scale + 2 * pad, (r.bottom - r.top) * scale + 2 * pad),
+                                blendMode = blend,
+                            )
+                        }
+                    }
+                }
+                fun drawNormalizedStroke(pts: List<Offset>, isHighlight: Boolean) {
+                    if (pts.size < 2) return
+                    val path = Path().apply {
+                        moveTo(pts.first().x * size.width, pts.first().y * size.height)
+                        for (i in 1 until pts.size) {
+                            lineTo(pts[i].x * size.width, pts[i].y * size.height)
+                        }
+                    }
+                    drawPath(
+                        path = path,
+                        color = if (isHighlight) Color(0xFFFFEB3B).copy(alpha = 0.45f) else Color(0xFF1B6B47),
+                        style = Stroke(
+                            width = if (isHighlight) 16.dp.toPx() else 2.5.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                        blendMode = if (isHighlight && !night) BlendMode.Multiply else BlendMode.SrcOver,
+                    )
+                }
+                pageStrokes.forEach { drawNormalizedStroke(it.points, it.isHighlight) }
+                if (activePoints.isNotEmpty()) drawNormalizedStroke(activePoints, tool == PdfTool.Highlight)
+                pageNotes.forEach { note ->
+                    val cx = note.at.x * size.width
+                    val cy = note.at.y * size.height
+                    drawCircle(Color(0xFFFFB868), radius = 10.dp.toPx(), center = Offset(cx, cy))
+                    drawCircle(Color(0xFF693C00), radius = 10.dp.toPx(), center = Offset(cx, cy), style = Stroke(width = 1.5.dp.toPx()))
                 }
             },
     ) {
@@ -371,6 +487,38 @@ internal fun renderWidth(widthPx: Int, aspect: Float): Int {
 }
 
 /** "3 / 12", shown while scrolling and for a moment after. */
+@Composable
+private fun AnnotationToolBar(viewer: PdfViewerState) {
+    val label = when (viewer.activeTool) {
+        PdfTool.Highlight -> "Highlight: drag over text"
+        PdfTool.Draw -> "Draw: drag on page"
+        PdfTool.Sign -> "Sign: draw signature"
+        PdfTool.Note -> "Note: tap anywhere on page"
+        PdfTool.None -> ""
+    }
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.inverseSurface,
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        shadowElevation = 8.dp,
+    ) {
+        Row(
+            Modifier.padding(horizontal = LeafSpacing.m, vertical = LeafSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium)
+            if (viewer.strokes.isNotEmpty() || viewer.notes.isNotEmpty()) {
+                TextButton(onClick = { viewer.undoAnnotation() }) {
+                    Text("Undo", color = MaterialTheme.colorScheme.inversePrimary)
+                }
+            }
+            TextButton(onClick = { viewer.activeTool = PdfTool.None }) {
+                Text("Done", color = MaterialTheme.colorScheme.inversePrimary)
+            }
+        }
+    }
+}
+
 @Composable
 private fun PageIndicator(viewer: PdfViewerState, pageCount: Int, modifier: Modifier) {
     var visible by remember { mutableStateOf(false) }

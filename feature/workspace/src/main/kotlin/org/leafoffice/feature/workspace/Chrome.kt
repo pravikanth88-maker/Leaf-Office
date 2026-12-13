@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CropSquare
 import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.Minimize
+import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -99,7 +100,9 @@ internal fun DocumentTabs(
                 window = window,
                 selected = window.id == activeId,
                 compact = compact,
+                canSplit = windows.size > 1 && window.id != activeId,
                 onClick = { actions.activate(window.id) },
+                onSplit = { actions.toggleSplit(window.id) },
                 onClose = { origin -> actions.close(window.id, origin) },
                 modifier = Modifier.animateItem(
                     fadeInSpec = LeafMotion.standard(),
@@ -116,7 +119,9 @@ private fun DocumentTab(
     window: DocWindow,
     selected: Boolean,
     compact: Boolean,
+    canSplit: Boolean,
     onClick: () -> Unit,
+    onSplit: () -> Unit,
     onClose: (Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -145,6 +150,18 @@ private fun DocumentTab(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
+        if (canSplit && !compact) {
+            IconButton(
+                onClick = onSplit,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.VerticalSplit,
+                    contentDescription = "Split screen with ${window.doc.name}",
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+        }
         var center by remember { mutableStateOf(Offset.Unspecified) }
         IconButton(
             onClick = { onClose(center) },

@@ -36,7 +36,12 @@ import androidx.compose.ui.unit.min
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.core.model.DocumentRef
 import org.leafoffice.core.model.FileKind
+import org.leafoffice.feature.workspace.doc.WordViewer
+import org.leafoffice.feature.workspace.epub.EpubViewer
+import org.leafoffice.feature.workspace.pdf.BookPdfReader
 import org.leafoffice.feature.workspace.pdf.PdfViewer
+import org.leafoffice.feature.workspace.sheet.SheetViewer
+import org.leafoffice.feature.workspace.text.TextViewer
 import kotlin.random.Random
 
 private const val A4_RATIO = 0.707f
@@ -47,9 +52,28 @@ private const val A4_RATIO = 0.707f
  */
 @Composable
 internal fun DocumentView(window: DocWindow, ui: WorkspaceUi, modifier: Modifier = Modifier) {
-    if (window.doc.kind == FileKind.Pdf) {
-        PdfViewer(window, ui, modifier)
+    if (window.doc.name.endsWith(".epub", ignoreCase = true)) {
+        EpubViewer(window, ui, modifier)
         return
+    }
+    when (window.doc.kind) {
+        FileKind.Pdf -> {
+            if (window.doc.readingMode) BookPdfReader(window, ui, modifier) else PdfViewer(window, ui, modifier)
+            return
+        }
+        FileKind.Text -> {
+            TextViewer(window, ui, modifier)
+            return
+        }
+        FileKind.Spreadsheet -> {
+            SheetViewer(window, ui, modifier)
+            return
+        }
+        FileKind.Document -> {
+            WordViewer(window, ui, modifier)
+            return
+        }
+        else -> Unit
     }
     val transform = rememberTransformableState { _, zoomChange, _, _ ->
         ui.setZoom(window.id, ui.zoomOf(window.id) * zoomChange)

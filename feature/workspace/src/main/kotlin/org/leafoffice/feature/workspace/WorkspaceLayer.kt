@@ -16,9 +16,18 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -57,6 +66,7 @@ import org.leafoffice.core.data.LeafData
 import kotlinx.coroutines.launch
 import org.leafoffice.core.model.FileKind
 import org.leafoffice.feature.workspace.pdf.OpenDocuments
+import org.leafoffice.feature.workspace.pdf.PdfTool
 import org.leafoffice.feature.workspace.pdf.PdfViewerState
 import org.leafoffice.core.designsystem.effect.burnAway
 import org.leafoffice.core.designsystem.effect.rememberReducedMotion
@@ -107,6 +117,8 @@ internal data class Closing(val id: Long, val wholeWindow: Boolean)
 
 internal class WorkspaceActions(
     val activate: (Long) -> Unit,
+    val toggleSplit: (Long) -> Unit,
+    val closeSplit: () -> Unit,
     val close: (id: Long, origin: Offset) -> Unit,
     val minimize: () -> Unit,
     val toggleMaximize: () -> Unit,
@@ -130,6 +142,8 @@ fun WorkspaceLayer(
     state: WorkspaceState,
     originRect: Rect?,
     onActivate: (Long) -> Unit,
+    onToggleSplit: (Long) -> Unit,
+    onCloseSplit: () -> Unit,
     onClose: (Long) -> Unit,
     onMinimize: () -> Unit,
     onToggleMaximize: () -> Unit,
@@ -169,9 +183,11 @@ fun WorkspaceLayer(
     val present by remember { derivedStateOf { presence.value > 0.001f } }
     if (state.windows.isEmpty() || (!present && !state.visible)) return
 
-    val actions = remember(onActivate, onClose, onMinimize, onToggleMaximize, reducedMotion) {
+    val actions = remember(onActivate, onToggleSplit, onCloseSplit, onClose, onMinimize, onToggleMaximize, reducedMotion) {
         WorkspaceActions(
             activate = onActivate,
+            toggleSplit = onToggleSplit,
+            closeSplit = onCloseSplit,
             close = close@{ id, origin ->
                 val s = currentState
                 if (ui.closing != null) return@close
@@ -203,6 +219,22 @@ fun WorkspaceLayer(
                     active?.doc?.kind == FileKind.Pdf && label == "Thumbnails" -> ui.pdfViewer(active.id).apply {
                         thumbnailsOpen = !thumbnailsOpen
                     }
+                    active?.doc?.kind == FileKind.Pdf && label == "Two pages" -> ui.pdfViewer(active.id).apply {
+                        twoPageMode = !twoPageMode
+                    }
+                    active?.doc?.kind == FileKind.Pdf && label == "Highlight" -> ui.pdfViewer(active.id).apply {
+                        activeTool = if (activeTool == PdfTool.Highlight) PdfTool.None else PdfTool.Highlight
+                    }
+                    active?.doc?.kind == FileKind.Pdf && label == "Draw" -> ui.pdfViewer(active.id).apply {
+                        activeTool = if (activeTool == PdfTool.Draw) PdfTool.None else PdfTool.Draw
+                    }
+                    active?.doc?.kind == FileKind.Pdf && label == "Note" -> ui.pdfViewer(active.id).apply {
+                        activeTool = if (activeTool == PdfTool.Note) PdfTool.None else PdfTool.Note
+                    }
+                    active?.doc?.kind == FileKind.Pdf && (label == "Sign" || label == "Signature") -> ui.pdfViewer(active.id).apply {
+                        activeTool = if (activeTool == PdfTool.Sign) PdfTool.None else PdfTool.Sign
+                    }
+                    active?.doc?.kind == FileKind.Pdf && label == "Undo" -> ui.pdfViewer(active.id).undoAnnotation()
                     else -> scope.launch {
                         snackbar.currentSnackbarData?.dismiss()
                         snackbar.showSnackbar("$label is coming in a later version.")
@@ -257,46 +289,83 @@ private fun GraphicsLayerScope.genie(p: Float, origin: Rect?, cornerPx: Float) {
     clip = radius > 0.5f
 }
 
-/** The document area: the active tab, tab-switch motion, and the per-tab burn. */
+/** The document area: the active tab (plus optional split-screen pane), tab-switch motion, and per-tab burn. */
 @Composable
-internal fun DocumentStage(state: WorkspaceState, ui: WorkspaceUi, modifier: Modifier = Modifier) {
+internal fun DocumentStage(state: WorkspaceState, ui: WorkspaceUi, modifier: Modifier = Modifier, onCloseSplit: (() -> Unit)? = null) {
     val active = state.active ?: return
+    val split = state.split
     val order = state.windows.map { it.id }
-    Box(modifier.clipToBounds()) {
-        // While a tab burns, the tab that replaces it is already underneath.
-        val closing = ui.closing
-        if (closing != null && !closing.wholeWindow) {
-            state.neighborOf(closing.id)?.let { DocumentView(it, ui, Modifier.fillMaxSize()) }
-        }
-        AnimatedContent(
-            targetState = active,
-            contentKey = { it.id },
-            transitionSpec = {
-                if (ui.skipNextSwitch) {
-                    EnterTransition.None togetherWith ExitTransition.None
-                } else {
-                    val dir = if (order.indexOf(targetState.id) >= order.indexOf(initialState.id)) 1 else -1
-                    (
-                        slideInHorizontally(LeafMotion.emphasized()) { it * dir } +
-                            scaleIn(LeafMotion.emphasized(), initialScale = 0.9f) +
-                            fadeIn(LeafMotion.standard())
-                        ) togetherWith (
-                        slideOutHorizontally(LeafMotion.emphasized()) { -it * dir / 4 } +
-                            scaleOut(LeafMotion.emphasized(), targetScale = 0.86f) +
-                            fadeOut(LeafMotion.standard())
-                        )
+    BoxWithConstraints(modifier.clipToBounds()) {
+        val splitPane = if (maxWidth >= 600.dp) split else null
+        if (splitPane != null) {
+            Row(Modifier.fillMaxSize()) {
+                DocumentView(
+                    active,
+                    ui,
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .burnAway(progress = { if (ui.isTabBurning(active.id)) ui.burn.value else 0f }),
+                )
+                Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (onCloseSplit != null) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier.padding(top = 8.dp),
+                        ) {
+                            IconButton(onClick = onCloseSplit, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close split view", modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
                 }
-            },
-            label = "documentTabs",
-            modifier = Modifier.fillMaxSize(),
-        ) { window ->
-            DocumentView(
-                window,
-                ui,
-                Modifier
-                    .fillMaxSize()
-                    .burnAway(progress = { if (ui.isTabBurning(window.id)) ui.burn.value else 0f }),
-            )
+                DocumentView(
+                    splitPane,
+                    ui,
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+            }
+        } else {
+            // While a tab burns, the tab that replaces it is already underneath.
+            val closing = ui.closing
+            if (closing != null && !closing.wholeWindow) {
+                state.neighborOf(closing.id)?.let { DocumentView(it, ui, Modifier.fillMaxSize()) }
+            }
+            AnimatedContent(
+                targetState = active,
+                contentKey = { it.id },
+                transitionSpec = {
+                    if (ui.skipNextSwitch) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        val dir = if (order.indexOf(targetState.id) >= order.indexOf(initialState.id)) 1 else -1
+                        (
+                            slideInHorizontally(LeafMotion.emphasized()) { it * dir } +
+                                scaleIn(LeafMotion.emphasized(), initialScale = 0.9f) +
+                                fadeIn(LeafMotion.standard())
+                            ) togetherWith (
+                            slideOutHorizontally(LeafMotion.emphasized()) { -it * dir / 4 } +
+                                scaleOut(LeafMotion.emphasized(), targetScale = 0.86f) +
+                                fadeOut(LeafMotion.standard())
+                            )
+                    }
+                },
+                label = "documentTabs",
+                modifier = Modifier.fillMaxSize(),
+            ) { window ->
+                DocumentView(
+                    window,
+                    ui,
+                    Modifier
+                        .fillMaxSize()
+                        .burnAway(progress = { if (ui.isTabBurning(window.id)) ui.burn.value else 0f }),
+                )
+            }
         }
     }
     LaunchedEffect(active.id) { ui.skipNextSwitch = false }

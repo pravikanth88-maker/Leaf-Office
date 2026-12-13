@@ -8,10 +8,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
+import org.leafoffice.core.model.BookCollection
 import org.leafoffice.core.model.DocumentRef
 import org.leafoffice.core.model.FileKind
+import org.leafoffice.core.model.LibraryBook
 
 enum class ThemeMode { System, Light, Dark }
+enum class AppPalette { Leaf, Ocean, Sunset, Slate }
+enum class TextSize(val scale: Float) { Small(0.9f), Default(1f), Large(1.15f) }
 
 /**
  * Everything Leaf Office remembers, kept on the device in one small private file. No account,
@@ -35,8 +39,27 @@ class LeafData private constructor(context: Context) {
     /** Reader mode: PDF pages shown light-on-dark. */
     val nightPages: StateFlow<Boolean> = _nightPages.asStateFlow()
 
+    private val _palette = MutableStateFlow(
+        prefs.getString(KEY_PALETTE, null)?.let { runCatching { AppPalette.valueOf(it) }.getOrNull() } ?: AppPalette.Leaf,
+    )
+    val palette: StateFlow<AppPalette> = _palette.asStateFlow()
+
+    private val _textSize = MutableStateFlow(
+        prefs.getString(KEY_TEXT_SIZE, null)?.let { runCatching { TextSize.valueOf(it) }.getOrNull() } ?: TextSize.Default,
+    )
+    val textSize: StateFlow<TextSize> = _textSize.asStateFlow()
+
     private val _recents = MutableStateFlow(readRecents())
     val recents: StateFlow<List<DocumentRef>> = _recents.asStateFlow()
+
+    private val _library = MutableStateFlow(readLibrary())
+    val library: StateFlow<List<LibraryBook>> = _library.asStateFlow()
+
+    private val _collections = MutableStateFlow(readCollections())
+    val collections: StateFlow<List<BookCollection>> = _collections.asStateFlow()
+
+    private val _downloadsTreeUri = MutableStateFlow(prefs.getString(KEY_DOWNLOADS_TREE, null))
+    val downloadsTreeUri: StateFlow<String?> = _downloadsTreeUri.asStateFlow()
 
     fun setTheme(mode: ThemeMode) {
         _theme.value = mode
@@ -48,12 +71,160 @@ class LeafData private constructor(context: Context) {
         prefs.edit().putBoolean(KEY_NIGHT_PAGES, on).apply()
     }
 
+    fun setPalette(palette: AppPalette) {
+        _palette.value = palette
+        prefs.edit().putString(KEY_PALETTE, palette.name).apply()
+    }
+
+    fun setTextSize(size: TextSize) {
+        _textSize.value = size
+        prefs.edit().putString(KEY_TEXT_SIZE, size.name).apply()
+    }
+
     /** Puts [doc] at the top of the recent list. */
     fun addRecent(doc: DocumentRef) = updateRecents { list ->
         (listOf(doc) + list.filterNot { it.uri == doc.uri }).take(MAX_RECENTS)
     }
 
     fun removeRecent(uri: String) = updateRecents { list -> list.filterNot { it.uri == uri } }
+
+    fun moveRecent(fromIndex: Int, toIndex: Int) = updateRecents { list ->
+        if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) {
+            list
+        } else {
+            list.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
+        }
+    }
+
+    fun addLibraryBook(book: LibraryBook) = updateLibrary { list ->
+        listOf(book) + list.filterNot { it.doc.uri == book.doc.uri }
+    }
+
+    fun removeLibraryBook(uri: String) {
+        updateLibrary { list -> list.filterNot { it.doc.uri == uri } }
+        updateCollections { cols -> cols.map { it.copy(bookUris = it.bookUris.filterNot { u -> u == uri }) } }
+    }
+
+    fun updateBookMetadata(uri: String, title: String, author: String, readingMode: Boolean) = updateLibrary { list ->
+        list.map { book ->
+            if (book.doc.uri == uri) {
+                val updatedDoc = book.doc.copy(name = title.ifBlank { book.doc.name }, readingMode = readingMode)
+                book.copy(doc = updatedDoc, author = author, readingMode = readingMode)
+            } else book
+        }
+    }
+
+    fun moveLibraryBook(fromIndex: Int, toIndex: Int) = updateLibrary { list ->
+        if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) {
+            list
+        } else {
+            list.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
+        }
+    }
+
+    fun sortLibrary(comparator: Comparator<LibraryBook>) = updateLibrary { it.sortedWith(comparator) }
+
+    fun saveCollection(collection: BookCollection) = updateCollections { list ->
+        listOf(collection) + list.filterNot { it.id == collection.id }
+    }
+
+    fun addBookToCollection(collectionId: String, uri: String) = updateCollections { list ->
+        list.map { col ->
+            if (col.id == collectionId && uri !in col.bookUris) col.copy(bookUris = col.bookUris + uri) else col
+        }
+    }
+
+    fun removeBookFromCollection(collectionId: String, uri: String) = updateCollections { list ->
+        list.map { col ->
+            if (col.id == collectionId) col.copy(bookUris = col.bookUris.filterNot { it == uri }) else col
+        }
+    }
+
+    fun setDownloadsTreeUri(uri: String?) {
+        _downloadsTreeUri.value = uri
+        if (uri == null) prefs.edit().remove(KEY_DOWNLOADS_TREE).apply()
+        else prefs.edit().putString(KEY_DOWNLOADS_TREE, uri).apply()
+    }
+
+    fun deleteCollection(collectionId: String) = updateCollections { list ->
+        list.filterNot { it.id == collectionId }
+    }
+
+    private fun updateCollections(change: (List<BookCollection>) -> List<BookCollection>) {
+        _collections.update(change)
+        val json = JSONArray()
+        _collections.value.forEach { col ->
+            json.put(
+                JSONObject()
+                    .put("id", col.id)
+                    .put("name", col.name)
+                    .put("author", col.author)
+                    .put("bookUris", JSONArray(col.bookUris)),
+            )
+        }
+        prefs.edit().putString(KEY_COLLECTIONS, json.toString()).apply()
+    }
+
+    private fun readCollections(): List<BookCollection> {
+        val raw = prefs.getString(KEY_COLLECTIONS, null) ?: return emptyList()
+        return runCatching {
+            val json = JSONArray(raw)
+            List(json.length()) { i ->
+                val o = json.getJSONObject(i)
+                val urisArr = o.optJSONArray("bookUris")
+                val uris = if (urisArr != null) List(urisArr.length()) { idx -> urisArr.getString(idx) } else emptyList()
+                BookCollection(
+                    id = o.getString("id"),
+                    name = o.getString("name"),
+                    author = o.optString("author"),
+                    bookUris = uris,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun updateLibrary(change: (List<LibraryBook>) -> List<LibraryBook>) {
+        _library.update(change)
+        val json = JSONArray()
+        _library.value.forEach { book ->
+            json.put(
+                JSONObject()
+                    .put("uri", book.doc.uri)
+                    .put("name", book.doc.name)
+                    .put("kind", book.doc.kind.name)
+                    .put("detail", book.doc.detail)
+                    .put("coverPath", book.coverPath ?: "")
+                    .put("readingMode", book.readingMode)
+                    .put("author", book.author)
+                    .put("series", book.series),
+            )
+        }
+        prefs.edit().putString(KEY_LIBRARY, json.toString()).apply()
+    }
+
+    private fun readLibrary(): List<LibraryBook> {
+        val raw = prefs.getString(KEY_LIBRARY, null) ?: return emptyList()
+        return runCatching {
+            val json = JSONArray(raw)
+            List(json.length()) { i ->
+                val o = json.getJSONObject(i)
+                val readingMode = o.optBoolean("readingMode", true)
+                LibraryBook(
+                    doc = DocumentRef(
+                        uri = o.getString("uri"),
+                        name = o.getString("name"),
+                        kind = runCatching { FileKind.valueOf(o.getString("kind")) }.getOrDefault(FileKind.Other),
+                        detail = o.optString("detail"),
+                        readingMode = readingMode,
+                    ),
+                    coverPath = o.optString("coverPath").takeIf { it.isNotEmpty() },
+                    readingMode = readingMode,
+                    author = o.optString("author"),
+                    series = o.optString("series"),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
 
     private fun updateRecents(change: (List<DocumentRef>) -> List<DocumentRef>) {
         _recents.update(change)
@@ -89,7 +260,12 @@ class LeafData private constructor(context: Context) {
     companion object {
         private const val KEY_THEME = "theme"
         private const val KEY_NIGHT_PAGES = "night_pages"
+        private const val KEY_PALETTE = "palette"
+        private const val KEY_TEXT_SIZE = "text_size"
         private const val KEY_RECENTS = "recents"
+        private const val KEY_LIBRARY = "library"
+        private const val KEY_COLLECTIONS = "collections"
+        private const val KEY_DOWNLOADS_TREE = "downloads_tree"
         private const val MAX_RECENTS = 30
 
         @Volatile

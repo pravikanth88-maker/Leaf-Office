@@ -30,6 +30,60 @@ internal object Palette {
     val Sun90 = Color(0xFFFFDDB8)
 }
 
+enum class LeafPalette(val label: String, val swatch: Color) {
+    Leaf("Leaf", Color(0xFF1B6B47)),
+    Ocean("Ocean", Color(0xFF1B5E8A)),
+    Sunset("Sunset", Color(0xFF9E4B16)),
+    Slate("Slate", Color(0xFF475569)),
+}
+
+internal fun lightColorsFor(palette: LeafPalette) = when (palette) {
+    LeafPalette.Leaf -> LeafLightColors
+    LeafPalette.Ocean -> LeafLightColors.copy(
+        primary = Color(0xFF1B5E8A),
+        primaryContainer = Color(0xFFCDE5FF),
+        onPrimaryContainer = Color(0xFF001D32),
+        secondary = Color(0xFF4B6073),
+        secondaryContainer = Color(0xFFCFE4F8),
+    )
+    LeafPalette.Sunset -> LeafLightColors.copy(
+        primary = Color(0xFF9E4B16),
+        primaryContainer = Color(0xFFFFDBC8),
+        onPrimaryContainer = Color(0xFF331200),
+        secondary = Color(0xFF745848),
+        secondaryContainer = Color(0xFFFFDCC8),
+    )
+    LeafPalette.Slate -> LeafLightColors.copy(
+        primary = Color(0xFF475569),
+        primaryContainer = Color(0xFFDCE4EF),
+        onPrimaryContainer = Color(0xFF0F172A),
+        secondary = Color(0xFF5A6577),
+        secondaryContainer = Color(0xFFE2E8F0),
+    )
+}
+
+internal fun darkColorsFor(palette: LeafPalette) = when (palette) {
+    LeafPalette.Leaf -> LeafDarkColors
+    LeafPalette.Ocean -> LeafDarkColors.copy(
+        primary = Color(0xFF93CCFF),
+        onPrimary = Color(0xFF003355),
+        primaryContainer = Color(0xFF004A77),
+        onPrimaryContainer = Color(0xFFCDE5FF),
+    )
+    LeafPalette.Sunset -> LeafDarkColors.copy(
+        primary = Color(0xFFFFB68D),
+        onPrimary = Color(0xFF542100),
+        primaryContainer = Color(0xFF773200),
+        onPrimaryContainer = Color(0xFFFFDBC8),
+    )
+    LeafPalette.Slate -> LeafDarkColors.copy(
+        primary = Color(0xFFBAC8DC),
+        onPrimary = Color(0xFF233041),
+        primaryContainer = Color(0xFF39475A),
+        onPrimaryContainer = Color(0xFFDCE4EF),
+    )
+}
+
 internal val LeafLightColors = lightColorScheme(
     primary = Palette.Leaf40,
     onPrimary = Color.White,

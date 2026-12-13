@@ -63,4 +63,25 @@ class WorkspaceViewModelTest {
         assertNull(s.activeId)
         assertFalse(s.visible)
     }
+
+    @Test
+    fun splitScreenOpensAndClosesCleanly() {
+        val vm = WorkspaceViewModel()
+        vm.open(doc("a"))
+        vm.open(doc("b"))
+        val ids = vm.state.value.windows.map { it.id }
+
+        vm.toggleSplit(ids[0])
+        assertEquals(ids[1], vm.state.value.activeId)
+        assertEquals(ids[0], vm.state.value.splitId)
+
+        vm.closeSplit()
+        assertNull(vm.state.value.splitId)
+
+        vm.minimize()
+        vm.restoreSplit(ids[0], ids[1])
+        assertTrue(vm.state.value.visible)
+        assertEquals(ids[0], vm.state.value.activeId)
+        assertEquals(ids[1], vm.state.value.splitId)
+    }
 }
