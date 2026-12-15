@@ -37,8 +37,8 @@ All paths are relative to the repo root `leaf-office/`. Short forms used below:
 3. **No placeholders.** Never add a button, menu item or command that does nothing or shows "coming
    soon". If a feature can't be finished, don't add its entry point. Existing ones found later
    are removed in P6.1.
-4. **No permissions creep.** The app declares **no permissions** and no INTERNET. Keep it that way
-   unless a task says otherwise. No analytics, ads, crash reporters or network libraries.
+4. **No permissions creep.** The app has no INTERNET permission, ever. The only permission v1.0
+   adds is the owner-approved, opt-in `MANAGE_EXTERNAL_STORAGE` from P1.4. Add nothing else. No analytics, ads, crash reporters or network libraries.
 5. **Dependencies.** Prefer the Android SDK, Compose and our own code. Anything new goes in
    `gradle/libs.versions.toml`, must be GPL-3.0-compatible (Apache-2.0, MIT, BSD) and needs a line
    in the commit message saying why.
@@ -138,14 +138,138 @@ folder, works. Our scanner also lists only direct children.
    with an ✕ to unlink.
 5. Merge files from MediaStore plus all linked trees. De-duplicate by display name, size and
    modified time. Sort by modified date, newest first.
-6. **Do not** add `MANAGE_EXTERNAL_STORAGE` (all-files access). That is a separate decision for
-   the project owner, recorded in `docs/QUESTIONS.md` if needed.
+6. All-files access is P1.4. This task must work fully **without** it.
 
 **Done when:**
 1. In the emulator, create `Documents/Work/2024/a.pdf` and `Documents/Work/b.xlsx`.
 2. Link `Documents/Work`.
 3. Both files show with their subfolder names.
 4. Unlinking removes them.
+
+### P1.4 Opt-in "All files access" (owner-approved, feedback 9)
+**Files:** `app/src/main/AndroidManifest.xml`, new `HOME/AllFilesAccess.kt`, plus
+`HOME/DownloadsScanner.kt`, `HOME/HomeDashboard.kt`, `DATA/LeafData.kt` and the Settings screen
+(P5.1; until it exists, the card on home is the only entry point).
+
+Purpose: let the whole `Download/` and `Documents/` folders (with all subfolders) show up without
+linking folders one by one. Google Play allows this for **document management** apps. It is
+**off by default** and the app is fully usable without it.
+
+1. Manifest. Replace the header comment so it stays true: "Leaf Office has no INTERNET
+   permission. Optional all-files access (off by default) only lets it list your documents."
+   Then add:
+   ```xml
+   <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+       tools:ignore="ScopedStorage" />
+   ```
+   Add `xmlns:tools` to the root. **Do not** add `READ_EXTERNAL_STORAGE` or
+   `WRITE_EXTERNAL_STORAGE` (minSdk 26 would also need `READ_EXTERNAL_STORAGE` for API 26–29;
+   instead show the feature only on **API 30+** and keep the folder-linking path from P1.3 for
+   older devices).
+2. `AllFilesAccess.kt`:
+   - `fun hasAllFilesAccess() = Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()`.
+   - `fun allFilesAccessIntent(context)` returns
+     `Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))`,
+     falling back to `Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION` if the first can't be
+     resolved (some OEMs).
+   - Re-check on every `ON_RESUME` (the user toggles it in system Settings and comes back) via
+     `LifecycleEventEffect(Lifecycle.Event.ON_RESUME)`.
+3. Explain before asking. The "Your folders" section shows a card: **"See all your documents"**
+   with the subtitle *"Let Leaf Office list PDFs, documents and spreadsheets in Download and
+   Documents, including subfolders. Leaf Office has no internet access, so nothing leaves your
+   phone."* The buttons are **Allow** (opens the system screen) and **Not now**. "Not now" hides
+   it for 30 days; store the time in `LeafData`. The same toggle lives in Settings → Folders,
+   with a **Turn off** link to the same system screen.
+4. Scanner (`DownloadsScanner.kt`), when `hasAllFilesAccess()`:
+   - Walk `Environment.getExternalStoragePublicDirectory(DIRECTORY_DOWNLOADS)` and
+     `DIRECTORY_DOCUMENTS` with `java.io.File`: depth ≤ 8, ≤ 5,000 files, skipping hidden folders
+     and `Android/`, following no symlinks, on `Dispatchers.IO`, cancellable.
+   - Only supported extensions.
+   - Never hand `file://` URIs to the rest of the app; it expects `content://`, and `file://`
+     breaks sharing. Prefer the file's MediaStore URI: look up `MediaStore.Files.getContentUri("external")`
+     by `RELATIVE_PATH` and `DISPLAY_NAME`. Otherwise, serve it through our own `FileProvider`,
+     adding `<external-path name="docs" path="."/>` to `file_paths.xml`. If P3.2 hasn't created
+     the FileProvider yet, create it here (authority `${applicationId}.files`).
+   - Merge with linked folders and MediaStore; de-duplicate as in P1.3.
+   - Add a "Folder" filter chip row (Download, Documents, and each subfolder with files) so
+     thousands of files stay browsable.
+5. Opening, saving and recents must work for these files exactly as for picker files: save in
+   place, and they survive a restart. Unit test the de-duplication and the depth and count limits
+   with a temporary folder tree (pure JVM `File` walking, so put the walker in a pure function).
+6. If access is later revoked, fall back silently to P1.3 behaviour; no crash and no error spam.
+
+**Done when:**
+1. On the Phone_API36 emulator, put files in `Download/a.pdf`, `Download/Bank/2024/s.pdf` and
+   `Documents/x.xlsx`.
+2. With access off, only linked folders show.
+3. Allow access, return to the app: all three appear with their folders, open and save.
+4. Revoke access in Settings: the list falls back without a crash.
+
+### P1.5 "Open with Leaf Office" everywhere and set-as-default help
+**Files:** `app/src/main/AndroidManifest.xml`, `APP/MainActivity.kt` (intent handling), new
+`HOME/DefaultAppHelp.kt`, and the Settings screen (P5.1).
+
+Android doesn't let an app make itself the default. The **user** chooses it: the first time they
+open a PDF and pick Leaf Office with **"Always"**. Our job is to:
+- appear in every "Open with" and "Share" list,
+- make that choice easy,
+- explain how to switch the default from another app.
+
+1. Make the VIEW intent filter complete. Keep the current one and add the missing types:
+   - `application/epub+zip`
+   - `text/tab-separated-values`
+   - `application/vnd.ms-excel` (often mislabelled CSV/xlsx; open it if the content sniffs as
+     CSV or xlsx, otherwise show the honest "old .xls" message)
+   - `application/msword` likewise, with the honest message for real .doc files
+   - `application/x-pdf`
+2. Add a second VIEW filter for apps that send `application/octet-stream` or `*/*` with a real
+   file name. Match by extension with `android:pathSuffix` (API 31+) **and**
+   `android:pathPattern` for older versions: `.*\\.pdf`, `.*\\..*\\.pdf`, `.*\\..*\\..*\\.pdf`
+   (pathPattern has no greedy match), and the same for docx, xlsx, ods, odt, csv and epub. Use
+   `scheme content` and `file`, `host *` and `mimeType */*`. In `MainActivity`, sniff the real
+   type with the Rust `detect_format` (already in `core/engine`) and ignore files we can't open,
+   with a friendly message instead of a crash.
+3. **Share to Leaf Office:** add an `ACTION_SEND` filter for the same MIME types (single file via
+   `EXTRA_STREAM`) and `ACTION_SEND_MULTIPLE` for several files, each opening as a tab. Many apps
+   (WhatsApp, Gmail, Drive) offer Share more prominently than Open with.
+4. `MainActivity` intent handling:
+   - Handle `onCreate` **and** `onNewIntent` (launchMode is `singleTop`).
+   - Take a persistable permission when the flags allow it (`keepAccess` in
+     `WS/editor/EditorSession.kt`). Otherwise copy the file into `cache/incoming/` so it still
+     opens after the source app revokes the grant; mark such files "Read-only copy, Save a copy
+     to keep changes".
+   - Add the file to recents.
+   - Show a friendly error for an unreadable URI.
+   - Unit test the URI and type resolution logic (pure).
+5. Set-as-default help (`DefaultAppHelp.kt`), in Settings → "Open files with Leaf Office", and as
+   a one-time tip after the user opens their 3rd PDF through the in-app picker:
+   - Detect the current default PDF handler: `packageManager.resolveActivity(Intent(ACTION_VIEW).setDataAndType(samplePdfUri, "application/pdf"), MATCH_DEFAULT_ONLY)`.
+     If it resolves to the system chooser (`ResolverActivity`), there is no default. If it
+     resolves to us, we're the default. Otherwise it's another app, and we show its name.
+     Add a `<queries>` element in the manifest for `ACTION_VIEW` with `application/pdf`
+     (needed on API 30+ to see other apps).
+   - Copy for each state:
+     - **We're default:** "Leaf Office opens your PDFs." ✓
+     - **No default:** "Next time you open a PDF from Files, Gmail or WhatsApp, choose Leaf
+       Office and tap **Always**." A **Try it now** button opens a bundled sample PDF via
+       `ACTION_VIEW` with a chooser **without** `createChooser`, so the system shows "Just once /
+       Always". Ship the sample in assets and expose it through our FileProvider.
+     - **Another app is default (name shown):** "To switch: open **Settings → Apps → <that app>
+       → Set as default → Clear defaults**, then open a PDF and choose Leaf Office → Always."
+       The **Open <app> settings** button uses `ACTION_APPLICATION_DETAILS_SETTINGS` with its
+       package. Samsung also shows this under "Set as default"; the wording works for One UI
+       and Pixel.
+   - Do the same for DOCX and XLSX, in a compact list: "PDF · Word · Excel" with a status for
+     each.
+6. Don't add a "make default" button that pretends to do it, and don't nag. The tip shows once and
+   lives in Settings after that.
+
+**Done when:**
+1. On the emulator, `adb shell am start -a android.intent.action.VIEW -d content://… -t application/pdf`
+   shows Leaf in the chooser.
+2. Sharing a PDF from the Files app lists Leaf Office.
+3. A WhatsApp-style `application/octet-stream` file named `x.pdf` opens.
+4. The Settings page shows the right state for "no default", "Leaf" and "other app".
 
 ---
 
@@ -831,7 +955,23 @@ new `docs/RELEASING.md`.
    accounts, and a contact email field left as `<owner fills in>`. Publish it via GitHub Pages
    (the owner enables it) and use that URL in the Console.
 2. `data-safety.md`: the answers for the form. No data collected, no data shared, no encryption
-   in transit needed (no transmission).
+   in transit needed (no transmission). Files the app reads stay on the device, which does not
+   count as "collection".
+2b. `all-files-declaration.md`: the text for Play Console → App content → **All files access
+   permission**.
+   - Core use case: **"Document management"** (also the listed "File manager / document viewer"
+     category).
+   - Justification: "Leaf Office is an offline PDF, document and spreadsheet editor. With the
+     user's opt-in it lists the documents in Download and Documents, including subfolders,
+     because Android's folder picker cannot select the Download folder. The app has no internet
+     permission; files never leave the device."
+   - Include a short screen-recording script (≤ 30 s): home → "See all your documents" card →
+     Allow → system toggle → back → all documents listed → open one. The owner records it on the
+     Tab S9.
+   - Note for the owner: Google may reject this the first time. If so, release with the
+     permission removed (P1.3 alone still works) and appeal. Keep P1.4 behind a single
+     `BuildConfig.ALL_FILES_ACCESS` flag, set from a Gradle property, so the permission and UI
+     can be dropped from a build without code changes.
 3. `listing.md`:
    - Title "Leaf Office: PDF, Docs & Sheets" (≤ 30 characters).
    - Short description (≤ 80 characters).
@@ -861,7 +1001,9 @@ new `docs/RELEASING.md`.
 - [ ] TalkBack: every button is labelled and the home screen and a PDF are navigable. Font scale
       1.3 has no clipped text.
 - [ ] Dark and light themes, all 4 palettes.
-- [ ] No INTERNET permission in the merged manifest:
+- [ ] Open with / Share to Leaf works from Files, Gmail, WhatsApp and Drive on the Tab S9 (owner).
+- [ ] All-files access: off by default; allow and revoke both behave correctly.
+- [ ] The merged manifest's only permission is `MANAGE_EXTERNAL_STORAGE`, with no INTERNET:
 
   ```powershell
   & "$env:ANDROID_HOME\build-tools\<ver>\aapt2.exe" dump permissions app\build\outputs\apk\release\app-release.apk
@@ -875,7 +1017,7 @@ new `docs/RELEASING.md`.
 ## Order of work
 
 ```
-P0 baseline (done) → P1.1 → P1.2 → P1.3 → [owner: start closed test with this build]
+P0 baseline (done) → P1.1 → P1.2 → P1.3 → P1.4 → P1.5 → [owner: start closed test with this build]
 → P2.0 → P2.1 → P2.2 → P2.3 → P2.4 → P2.5 → P2.6 → P2.7
 → P3.1 → P3.2 → P5.1 → P5.2
 → P4.1 → P4.2 → P4.3 → P4.4   (cut line: may move to v1.1)

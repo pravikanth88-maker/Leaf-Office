@@ -1,9 +1,9 @@
 # Leaf Office v1.0: implementation plan (feedback round, then Play Store)
 
 This is the overview. **The build agent follows `docs/BUILD-GUIDE-v1.0.md`**, which has the exact
-files, code steps and checks for every task. Where the two differ, the build guide wins. For
-example, all-files access (P1.3 Fix B below) is an open decision for the project owner, not a
-task.
+files, code steps and checks for every task. Where the two differ, the build guide wins.
+All-files access was approved by the owner and is task P1.4 there (opt-in, off by default).
+"Open with / Share to Leaf" and the set-as-default help are task P1.5.
 
 Written for the build agent (Antigravity). Claude reviews each phase's diff and fixes bugs.
 
