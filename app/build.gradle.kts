@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -12,12 +14,33 @@ android {
         applicationId = "org.leafoffice.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 10
+        versionName = "1.0.0"
+    }
+
+    // Release signing comes from a properties file outside the repository, named by the
+    // LEAF_SIGNING_PROPERTIES environment variable (storeFile, storePassword, keyAlias, keyPassword).
+    // Without it the release build is left unsigned. See docs/RELEASING.md.
+    val signingProps = System.getenv("LEAF_SIGNING_PROPERTIES")
+        ?.let(::file)
+        ?.takeIf { it.isFile }
+        ?.let { f -> Properties().apply { f.inputStream().use(::load) } }
+    signingConfigs {
+        if (signingProps != null) {
+            create("upload") {
+                storeFile = file(signingProps.getProperty("storeFile"))
+                storePassword = signingProps.getProperty("storePassword")
+                keyAlias = signingProps.getProperty("keyAlias")
+                keyPassword = signingProps.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
         release {
+            signingProps?.let { signingConfig = signingConfigs.getByName("upload") }
+            // Symbols for the Rust core, so Play Console can show readable native stack traces.
+            ndk { debugSymbolLevel = "FULL" }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
