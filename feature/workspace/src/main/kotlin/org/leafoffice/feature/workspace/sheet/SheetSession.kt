@@ -357,6 +357,42 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         selectSheet(sheets.lastIndex)
     }
 
+    fun renameSheet(index: Int, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty() || index !in sheets.indices) return
+        mutate { all ->
+            all.toMutableList().apply { set(index, all[index].copy(name = trimmed)) }
+        }
+    }
+
+    fun deleteSheet(index: Int) {
+        if (sheets.size <= 1 || index !in sheets.indices) return
+        commitFormula()
+        mutate { all -> all.filterIndexed { i, _ -> i != index } }
+        selectSheet(selectedSheet.coerceIn(0, sheets.lastIndex))
+    }
+
+    fun jumpToAddress(addr: String): Boolean {
+        val range = parseRange(addr)
+        if (range != null) {
+            val n = range.normalized()
+            selectRange(CellRef(n.top, n.left), CellRef(n.bottom, n.right))
+            return true
+        }
+        val ref = parseA1(addr) ?: return false
+        select(ref.row, ref.col)
+        return true
+    }
+
+    fun toggleFreezeAtSelection() {
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            val nextRows = if (table.frozenRows > 0 || table.frozenCols > 0) 0 else active.row
+            val nextCols = if (table.frozenRows > 0 || table.frozenCols > 0) 0 else active.col
+            all.toMutableList().apply { set(selectedSheet, table.copy(frozenRows = nextRows, frozenCols = nextCols)) }
+        }
+    }
+
     override fun saveBytes(): ByteArray {
         commitFormula()
         return if (isCsv) SheetWriter.toCsvBytes(sheet, delimiter) else SheetWriter.toXlsxBytes(sheets)

@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,6 +70,7 @@ import org.leafoffice.feature.workspace.EditorSaveButtons
 import org.leafoffice.feature.workspace.LocalRibbonVisible
 import org.leafoffice.feature.workspace.LocalWorkspaceCommands
 import org.leafoffice.feature.workspace.WorkspaceUi
+import org.leafoffice.feature.workspace.ribbonFor
 import java.util.Locale
 
 private val quickFormulas = listOf(
@@ -94,6 +96,7 @@ internal fun SheetViewer(
     val command = LocalWorkspaceCommands.current
     val ribbon = LocalRibbonVisible.current
     var fxMenuOpen by remember { mutableStateOf(false) }
+    var toolsOpen by remember { mutableStateOf(false) }
 
     val zoom = ui.zoomOf(window.id)
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -104,24 +107,18 @@ internal fun SheetViewer(
     val activeCellBorder = MaterialTheme.colorScheme.primary
     val selectionTint = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
 
-    Box(
+    BoxWithConstraints(
         modifier
             .background(MaterialTheme.colorScheme.surfaceContainer),
     ) {
+        val isPhone = maxWidth < 600.dp
         when (val load = session.load) {
             SheetSession.Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             is SheetSession.Load.Error -> EditorMessage(load.message, Modifier.align(Alignment.Center))
             SheetSession.Load.Ready -> {
                 val sheet = session.sheet
                 val rows = sheet.rows
-                val selectedRow = session.selectedRow
                 val selectedCol = session.selectedCol
-                val rowCount = (rows.size + 1).coerceAtLeast(30)
-                val colCount = (sheet.columnCount + session.extraCols).coerceAtLeast(selectedCol + 1).coerceAtLeast(8)
-                val cellW = (112f * zoom).dp
-                val rowNumW = (46f * zoom).dp
-                val rowH = (34f * zoom).dp
-                val hScroll = rememberScrollState()
 
                 // Excel-style summary of the selected column.
                 val colStats = remember(rows, selectedCol) {
@@ -132,6 +129,36 @@ internal fun SheetViewer(
                     if (nums.isEmpty()) null else Triple(nums.sum(), nums.average(), nums.size)
                 }
 
+                if (isPhone) {
+                    Column(Modifier.fillMaxSize()) {
+                        SheetPhoneTopBar(
+                            session = session,
+                            onOpenTools = { toolsOpen = true },
+                        )
+                        SheetGrid(
+                            session = session,
+                            zoom = zoom,
+                            onZoomChange = { ui.setZoom(window.id, it) },
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                        SheetPhoneFormulaBar(session = session)
+                    }
+                    if (toolsOpen) {
+                        val tabs = remember(window.doc) { ribbonFor(window.doc) }
+                        SheetToolsBottomSheet(
+                            tabs = tabs,
+                            isEnabled = { cmd ->
+                                when (cmd) {
+                                    Cmd.Undo -> session.canUndo
+                                    Cmd.Redo -> session.canRedo
+                                    else -> session.isLoaded && !session.busy
+                                }
+                            },
+                            onCommand = { cmd -> command(window.id, cmd) },
+                            onDismiss = { toolsOpen = false },
+                        )
+                    }
+                } else {
                 Column(Modifier.fillMaxSize()) {
                     EditorBar(
                         info = buildString {
@@ -289,6 +316,7 @@ internal fun SheetViewer(
                             }
                         }
                     }
+                }
                 }
             }
         }

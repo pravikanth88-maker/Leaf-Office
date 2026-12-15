@@ -29,6 +29,10 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.ClearAll
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Draw
@@ -38,6 +42,7 @@ import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Highlight
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PostAdd
 import androidx.compose.material.icons.outlined.Save
@@ -98,6 +103,11 @@ internal enum class Cmd(val spec: CmdSpec) {
     AddSheet(CmdSpec("Sheet", "Add sheet", Icons.Outlined.PostAdd)),
     SortAsc(CmdSpec("A → Z", "Sort column A → Z", Icons.Outlined.ArrowUpward)),
     SortDesc(CmdSpec("Z → A", "Sort column Z → A", Icons.Outlined.ArrowDownward)),
+    Cut(CmdSpec("Cut", "Cut", Icons.Outlined.ContentCut)),
+    Copy(CmdSpec("Copy", "Copy", Icons.Outlined.ContentCopy)),
+    Paste(CmdSpec("Paste", "Paste", Icons.Outlined.ContentPaste)),
+    ClearCells(CmdSpec("Clear", "Clear contents", Icons.Outlined.ClearAll)),
+    FreezePanes(CmdSpec("Freeze", "Freeze panes", Icons.Outlined.Lock)),
     ZoomIn(CmdSpec("Zoom in", "Zoom in", Icons.Outlined.ZoomIn)),
     ZoomOut(CmdSpec("Zoom out", "Zoom out", Icons.Outlined.ZoomOut)),
     Search(CmdSpec("Search", "Search", Icons.Outlined.Search)),
@@ -149,16 +159,30 @@ internal fun ribbonFor(doc: DocumentRef, readerScroll: Boolean = false): List<Ri
                     "Home",
                     listOf(
                         history,
-                        if (csv) group("Cells", Cmd.AddRow, Cmd.AddColumn) else group("Cells", Cmd.AddRow, Cmd.AddColumn, Cmd.AddSheet),
+                        group("Clipboard", Cmd.Cut, Cmd.Copy, Cmd.Paste, Cmd.ClearCells),
                         group("Sort", Cmd.SortAsc, Cmd.SortDesc),
                         group("File", Cmd.Save),
                     ),
                 ),
                 RibbonTab(
+                    "Insert",
+                    listOf(
+                        if (csv) group("Cells", Cmd.AddRow, Cmd.AddColumn)
+                        else group("Cells", Cmd.AddRow, Cmd.AddColumn, Cmd.AddSheet),
+                    ),
+                ),
+                RibbonTab(
+                    "Data",
+                    listOf(group("Sort", Cmd.SortAsc, Cmd.SortDesc)),
+                ),
+                RibbonTab(
+                    "View",
+                    listOf(zoom, group("Panes", Cmd.FreezePanes)),
+                ),
+                RibbonTab(
                     "File",
                     listOfNotNull(group("Save", Cmd.Save, Cmd.SaveCopy), if (csv) null else group("Export", Cmd.ExportCsv)),
                 ),
-                RibbonTab("View", listOf(zoom)),
             )
         }
 
