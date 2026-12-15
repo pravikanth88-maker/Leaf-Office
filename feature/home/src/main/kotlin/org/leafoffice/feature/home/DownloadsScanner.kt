@@ -4,21 +4,30 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.text.format.Formatter
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.leafoffice.core.model.DocumentRef
 import org.leafoffice.core.model.FileKind
+import java.io.File
+import java.nio.file.Files
 
-private data class RawDownloadItem(
+internal data class RawDownloadItem(
     val uri: String,
     val name: String,
     val size: Long,
     val modifiedMs: Long,
+    val folder: String,
+)
+
+internal data class WalkedFile(
+    val file: File,
     val folder: String,
 )
 
@@ -34,6 +43,36 @@ internal suspend fun scanRecentDownloads(
     limit: Int = 200,
 ): List<DocumentRef> = withContext(Dispatchers.IO) {
     val items = mutableListOf<RawDownloadItem>()
+    if (hasAllFilesAccess()) {
+        try {
+            val roots = listOf(
+                "Download" to Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "Documents" to Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+            )
+            val extRoot = Environment.getExternalStorageDirectory()
+            val ctx = currentCoroutineContext()
+            val walked = walkDocumentFiles(
+                roots = roots,
+                maxDepth = 8,
+                maxFiles = 5_000,
+                shouldContinue = { ctx.ensureActive() },
+            )
+            for (entry in walked) {
+                currentCoroutineContext().ensureActive()
+                val uriStr = resolveContentUri(context, entry.file, extRoot) ?: continue
+                items.add(
+                    RawDownloadItem(
+                        uri = uriStr,
+                        name = entry.file.name,
+                        size = entry.file.length(),
+                        modifiedMs = entry.file.lastModified(),
+                        folder = entry.folder,
+                    ),
+                )
+            }
+        } catch (_: Exception) {
+        }
+    }
     for (treeStr in linkedTreeUris) {
         currentCoroutineContext().ensureActive()
         try {
@@ -47,24 +86,88 @@ internal suspend fun scanRecentDownloads(
         } catch (_: Exception) {
         }
     }
+    deduplicateAndSort(items, limit).map { item ->
+        val kind = kindFromName(item.name)
+        val sizeStr = if (item.size > 0) Formatter.formatShortFileSize(context, item.size) else ""
+        val detail = listOfNotNull(
+            item.folder.takeIf { it.isNotBlank() },
+            sizeStr.takeIf { it.isNotEmpty() },
+        ).joinToString(" · ")
+        DocumentRef(
+            uri = item.uri,
+            name = item.name,
+            kind = kind,
+            detail = detail,
+            folder = item.folder,
+        )
+    }
+}
+
+internal fun deduplicateAndSort(items: List<RawDownloadItem>, limit: Int = 200): List<RawDownloadItem> =
     items
         .distinctBy { DedupKey(it.name, it.size, it.modifiedMs) }
         .sortedByDescending { it.modifiedMs }
         .take(limit)
-        .map { item ->
-            val kind = kindFromName(item.name)
-            val sizeStr = if (item.size > 0) Formatter.formatShortFileSize(context, item.size) else ""
-            val detail = listOfNotNull(
-                item.folder.takeIf { it.isNotBlank() },
-                sizeStr.takeIf { it.isNotEmpty() },
-            ).joinToString(" · ")
-            DocumentRef(
-                uri = item.uri,
-                name = item.name,
-                kind = kind,
-                detail = detail,
-            )
+
+internal fun walkDocumentFiles(
+    roots: List<Pair<String, File>>,
+    maxDepth: Int = 8,
+    maxFiles: Int = 5_000,
+    isSupported: (String) -> Boolean = ::isSupportedName,
+    shouldContinue: () -> Unit = {},
+): List<WalkedFile> {
+    val out = mutableListOf<WalkedFile>()
+    val queue = ArrayDeque<Triple<File, String, Int>>()
+    for ((label, dir) in roots) {
+        if (dir.exists() && dir.isDirectory && !Files.isSymbolicLink(dir.toPath())) {
+            queue.add(Triple(dir, label, 0))
         }
+    }
+    while (queue.isNotEmpty() && out.size < maxFiles) {
+        shouldContinue()
+        val (dir, folderLabel, depth) = queue.removeFirst()
+        val children = dir.listFiles() ?: continue
+        for (child in children) {
+            if (out.size >= maxFiles) break
+            val name = child.name
+            if (name.startsWith(".") || Files.isSymbolicLink(child.toPath())) continue
+            if (child.isDirectory) {
+                if (name == "Android") continue
+                if (depth < maxDepth) {
+                    queue.add(Triple(child, "$folderLabel/$name", depth + 1))
+                }
+            } else if (child.isFile && isSupported(name)) {
+                out.add(WalkedFile(child, folderLabel))
+            }
+        }
+    }
+    return out
+}
+
+private fun resolveContentUri(context: Context, file: File, extRoot: File?): String? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && extRoot != null) {
+        try {
+            val parent = file.parentFile
+            if (parent != null) {
+                val rel = parent.toRelativeString(extRoot).replace(File.separatorChar, '/').trim('/')
+                val relPath = if (rel.isEmpty()) "" else "$rel/"
+                val collection = MediaStore.Files.getContentUri("external")
+                val projection = arrayOf(MediaStore.MediaColumns._ID)
+                val sel = "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} = ?"
+                context.contentResolver.query(collection, projection, sel, arrayOf(relPath, file.name), null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        return ContentUris.withAppendedId(collection, c.getLong(0)).toString()
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+    return try {
+        FileProvider.getUriForFile(context, "${context.packageName}.files", file).toString()
+    } catch (_: Exception) {
+        null
+    }
 }
 
 private suspend fun queryTree(context: Context, treeUri: Uri): List<RawDownloadItem> {

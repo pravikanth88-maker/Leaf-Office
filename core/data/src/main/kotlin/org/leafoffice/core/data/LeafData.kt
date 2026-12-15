@@ -74,6 +74,9 @@ class LeafData private constructor(context: Context) {
     private val _folderPickerHintShown = MutableStateFlow(prefs.getBoolean(KEY_FOLDER_HINT_SHOWN, false))
     val folderPickerHintShown: StateFlow<Boolean> = _folderPickerHintShown.asStateFlow()
 
+    private val _allFilesPromptDismissedAt = MutableStateFlow(prefs.getLong(KEY_ALL_FILES_DISMISSED_AT, 0L))
+    val allFilesPromptDismissedAt: StateFlow<Long> = _allFilesPromptDismissedAt.asStateFlow()
+
     fun setTheme(mode: ThemeMode) {
         _theme.value = mode
         prefs.edit().putString(KEY_THEME, mode.name).apply()
@@ -189,6 +192,11 @@ class LeafData private constructor(context: Context) {
     fun markFolderPickerHintShown() {
         _folderPickerHintShown.value = true
         prefs.edit().putBoolean(KEY_FOLDER_HINT_SHOWN, true).apply()
+    }
+
+    fun dismissAllFilesPrompt(nowMs: Long = System.currentTimeMillis()) {
+        _allFilesPromptDismissedAt.value = nowMs
+        prefs.edit().putLong(KEY_ALL_FILES_DISMISSED_AT, nowMs).apply()
     }
 
     private fun readLinkedFolders(): List<String> {
@@ -335,6 +343,7 @@ class LeafData private constructor(context: Context) {
         private const val KEY_DOWNLOADS_TREE = "downloads_tree"
         private const val KEY_LINKED_FOLDERS = "linked_folders"
         private const val KEY_FOLDER_HINT_SHOWN = "folder_hint_shown"
+        private const val KEY_ALL_FILES_DISMISSED_AT = "all_files_dismissed_at"
         private const val MAX_RECENTS = 30
 
         @Volatile

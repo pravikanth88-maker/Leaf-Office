@@ -92,6 +92,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.Flow
@@ -163,7 +166,11 @@ fun HomeRoute(
     onOpenDocument: (doc: DocumentRef, origin: Rect?) -> Unit,
     viewModel: HomeViewModel = viewModel(),
 ) {
+    val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshAllFilesAccess()
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::open)
     }
@@ -210,6 +217,13 @@ fun HomeRoute(
         },
         onUnlinkFolder = viewModel::unlinkFolder,
         onDismissFolderPickerHint = viewModel::dismissFolderPickerHint,
+        onAllowAllFiles = {
+            try {
+                context.startActivity(allFilesAccessIntent(context))
+            } catch (_: Exception) {
+            }
+        },
+        onDismissAllFilesPrompt = viewModel::dismissAllFilesPrompt,
         onRefreshDownloads = viewModel::refreshDownloads,
         onCreateCollection = viewModel::createCollection,
         onAddBookToCollection = viewModel::addBookToCollection,
@@ -248,6 +262,8 @@ fun HomeScreen(
     onLinkDownloads: () -> Unit = {},
     onUnlinkFolder: (String) -> Unit = {},
     onDismissFolderPickerHint: () -> Unit = {},
+    onAllowAllFiles: () -> Unit = {},
+    onDismissAllFilesPrompt: () -> Unit = {},
     onRefreshDownloads: () -> Unit = {},
     onCreateCollection: (String, String) -> Unit = { _, _ -> },
     onAddBookToCollection: (String, String) -> Unit = { _, _ -> },
@@ -408,6 +424,8 @@ fun HomeScreen(
                             onLinkDownloads = onLinkDownloads,
                             onUnlinkFolder = onUnlinkFolder,
                             onDismissFolderPickerHint = onDismissFolderPickerHint,
+                            onAllowAllFiles = onAllowAllFiles,
+                            onDismissAllFilesPrompt = onDismissAllFilesPrompt,
                             onRefreshDownloads = onRefreshDownloads,
                             onThemeChange = onThemeChange,
                             onPaletteChange = onPaletteChange,

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.VerticalPager
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -123,6 +125,8 @@ internal fun HomeDashboardContent(
     onLinkDownloads: () -> Unit,
     onUnlinkFolder: (String) -> Unit = {},
     onDismissFolderPickerHint: () -> Unit = {},
+    onAllowAllFiles: () -> Unit = {},
+    onDismissAllFilesPrompt: () -> Unit = {},
     onRefreshDownloads: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
     onPaletteChange: (AppPalette) -> Unit,
@@ -203,9 +207,12 @@ internal fun HomeDashboardContent(
                             linked = state.downloadsLinked,
                             linkedFolders = state.linkedFolders,
                             folderPickerHintShown = state.folderPickerHintShown,
+                            showAllFilesPrompt = state.showAllFilesPrompt,
                             onLinkDownloads = onLinkDownloads,
                             onUnlinkFolder = onUnlinkFolder,
                             onDismissFolderPickerHint = onDismissFolderPickerHint,
+                            onAllowAllFiles = onAllowAllFiles,
+                            onDismissAllFilesPrompt = onDismissAllFilesPrompt,
                             onRefreshDownloads = onRefreshDownloads,
                             onOpenDocument = onOpenDocument,
                         )
@@ -242,20 +249,42 @@ internal fun HomeDashboardContent(
                         onUnlinkFolder = onUnlinkFolder,
                         onRefreshDownloads = onRefreshDownloads,
                     )
-                    if (!state.folderPickerHintShown) {
+                    if (state.showAllFilesPrompt) {
+                        AllFilesPromptCard(
+                            onAllow = onAllowAllFiles,
+                            onDismiss = onDismissAllFilesPrompt,
+                        )
+                        Spacer(Modifier.height(LeafSpacing.s))
+                    } else if (!state.folderPickerHintShown) {
                         FolderPickerHintCard(onDismiss = onDismissFolderPickerHint)
                         Spacer(Modifier.height(LeafSpacing.s))
+                    }
+                    var selectedFolder by remember(state.downloads) { mutableStateOf<String?>(null) }
+                    val folders = remember(state.downloads) {
+                        state.downloads.map { it.folder }.filter { it.isNotBlank() }.distinct()
+                    }
+                    val visibleDownloads = remember(state.downloads, selectedFolder) {
+                        if (selectedFolder == null) state.downloads
+                        else state.downloads.filter { it.folder == selectedFolder }
+                    }
+                    if (folders.size > 1) {
+                        FolderFilterChips(
+                            folders = folders,
+                            selected = selectedFolder,
+                            onSelect = { selectedFolder = it },
+                        )
+                        Spacer(Modifier.height(LeafSpacing.xs))
                     }
                     LazyColumn(
                         contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 96.dp),
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     ) {
-                        if (state.downloads.isEmpty()) {
+                        if (visibleDownloads.isEmpty()) {
                             item(key = "downloads-empty") {
                                 DownloadsEmptyCard(state.downloadsLinked, onLinkDownloads)
                             }
                         } else {
-                            items(state.downloads, key = { "dl_${it.uri}" }) { file ->
+                            items(visibleDownloads, key = { "dl_${it.uri}" }) { file ->
                                 var bounds by remember { mutableStateOf<Rect?>(null) }
                                 FileRow(
                                     name = file.name,
@@ -590,12 +619,22 @@ private fun DownloadsColumn(
     linked: Boolean,
     linkedFolders: List<String>,
     folderPickerHintShown: Boolean,
+    showAllFilesPrompt: Boolean,
     onLinkDownloads: () -> Unit,
     onUnlinkFolder: (String) -> Unit,
     onDismissFolderPickerHint: () -> Unit,
+    onAllowAllFiles: () -> Unit,
+    onDismissAllFilesPrompt: () -> Unit,
     onRefreshDownloads: () -> Unit,
     onOpenDocument: (DocumentRef, Rect?) -> Unit,
 ) {
+    var selectedFolder by remember(downloads) { mutableStateOf<String?>(null) }
+    val folders = remember(downloads) {
+        downloads.map { it.folder }.filter { it.isNotBlank() }.distinct()
+    }
+    val visibleDownloads = remember(downloads, selectedFolder) {
+        if (selectedFolder == null) downloads else downloads.filter { it.folder == selectedFolder }
+    }
     LazyColumn(
         contentPadding = PaddingValues(LeafSpacing.l),
         modifier = Modifier.fillMaxSize(),
@@ -609,18 +648,33 @@ private fun DownloadsColumn(
                 onRefreshDownloads = onRefreshDownloads,
             )
         }
-        if (!folderPickerHintShown) {
+        if (showAllFilesPrompt) {
+            item(key = "dl-all-files") {
+                AllFilesPromptCard(onAllow = onAllowAllFiles, onDismiss = onDismissAllFilesPrompt)
+                Spacer(Modifier.height(LeafSpacing.s))
+            }
+        } else if (!folderPickerHintShown) {
             item(key = "dl-hint") {
                 FolderPickerHintCard(onDismiss = onDismissFolderPickerHint)
                 Spacer(Modifier.height(LeafSpacing.s))
             }
         }
-        if (downloads.isEmpty()) {
+        if (folders.size > 1) {
+            item(key = "dl-folder-chips") {
+                FolderFilterChips(
+                    folders = folders,
+                    selected = selectedFolder,
+                    onSelect = { selectedFolder = it },
+                )
+                Spacer(Modifier.height(LeafSpacing.xs))
+            }
+        }
+        if (visibleDownloads.isEmpty()) {
             item(key = "dl-empty") {
                 DownloadsEmptyCard(linked, onLinkDownloads)
             }
         } else {
-            items(downloads, key = { it.uri }) { file ->
+            items(visibleDownloads, key = { it.uri }) { file ->
                 var bounds by remember { mutableStateOf<Rect?>(null) }
                 FileRow(
                     name = file.name,
@@ -700,6 +754,72 @@ private fun DownloadsHeader(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AllFilesPromptCard(
+    onAllow: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(LeafSpacing.m)) {
+            Text(
+                "See all your documents",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Let Leaf Office list PDFs, documents and spreadsheets in Download and Documents, including subfolders. Leaf Office has no internet access, so nothing leaves your phone.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(LeafSpacing.s))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(LeafSpacing.s, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Not now")
+                }
+                FilledTonalButton(onClick = onAllow) {
+                    Text("Allow")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderFilterChips(
+    folders: List<String>,
+    selected: String?,
+    onSelect: (String?) -> Unit,
+) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(LeafSpacing.xs),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        item(key = "all-folders") {
+            FilterChip(
+                selected = selected == null,
+                onClick = { onSelect(null) },
+                label = { Text("All") },
+            )
+        }
+        items(folders, key = { it }) { folder ->
+            FilterChip(
+                selected = selected == folder,
+                onClick = { onSelect(if (selected == folder) null else folder) },
+                label = { Text(folder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            )
         }
     }
 }

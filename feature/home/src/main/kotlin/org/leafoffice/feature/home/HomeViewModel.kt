@@ -3,6 +3,7 @@ package org.leafoffice.feature.home
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.format.Formatter
@@ -39,6 +40,8 @@ data class HomeUiState(
     val linkedFolders: List<String> = emptyList(),
     val downloadsLinked: Boolean = false,
     val folderPickerHintShown: Boolean = false,
+    val hasAllFilesAccess: Boolean = false,
+    val showAllFilesPrompt: Boolean = false,
     val library: List<LibraryBook> = emptyList(),
     val collections: List<BookCollection> = emptyList(),
     val pendingLibraryBook: Pair<DocumentRef, String?>? = null,
@@ -59,8 +62,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         HomeUiState(
             recents = data.recents.value,
             linkedFolders = data.linkedFolders.value,
-            downloadsLinked = data.linkedFolders.value.isNotEmpty(),
+            downloadsLinked = data.linkedFolders.value.isNotEmpty() || hasAllFilesAccess(),
             folderPickerHintShown = data.folderPickerHintShown.value,
+            hasAllFilesAccess = hasAllFilesAccess(),
+            showAllFilesPrompt = computeShowAllFilesPrompt(hasAllFilesAccess(), data.allFilesPromptDismissedAt.value),
             library = data.library.value,
             collections = data.collections.value,
             theme = data.theme.value,
@@ -84,10 +89,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { data.collections.collect { cols -> _state.update { it.copy(collections = cols) } } }
         viewModelScope.launch {
             data.linkedFolders.collect { folders ->
+                val allFiles = hasAllFilesAccess()
                 _state.update {
                     it.copy(
                         linkedFolders = folders,
-                        downloadsLinked = folders.isNotEmpty(),
+                        downloadsLinked = folders.isNotEmpty() || allFiles,
                     )
                 }
                 refreshDownloads()
@@ -96,6 +102,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             data.folderPickerHintShown.collect { shown ->
                 _state.update { it.copy(folderPickerHintShown = shown) }
+            }
+        }
+        viewModelScope.launch {
+            data.allFilesPromptDismissedAt.collect { dismissedAt ->
+                val allFiles = hasAllFilesAccess()
+                _state.update {
+                    it.copy(
+                        hasAllFilesAccess = allFiles,
+                        showAllFilesPrompt = computeShowAllFilesPrompt(allFiles, dismissedAt),
+                    )
+                }
             }
         }
         viewModelScope.launch { data.theme.collect { mode -> _state.update { it.copy(theme = mode) } } }
@@ -114,6 +131,25 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val list = scanRecentDownloads(getApplication(), data.linkedFolders.value)
             _state.update { it.copy(downloads = list) }
         }
+    }
+
+    fun refreshAllFilesAccess() {
+        val allFiles = hasAllFilesAccess()
+        val prev = _state.value.hasAllFilesAccess
+        _state.update {
+            it.copy(
+                hasAllFilesAccess = allFiles,
+                downloadsLinked = data.linkedFolders.value.isNotEmpty() || allFiles,
+                showAllFilesPrompt = computeShowAllFilesPrompt(allFiles, data.allFilesPromptDismissedAt.value),
+            )
+        }
+        if (allFiles != prev) {
+            refreshDownloads()
+        }
+    }
+
+    fun dismissAllFilesPrompt() {
+        data.dismissAllFilesPrompt()
     }
 
     fun linkDownloadsFolder(treeUri: Uri) {
@@ -373,3 +409,9 @@ private fun InputStream.readHead(max: Int): ByteArray {
     }
     return buffer.copyOf(total)
 }
+
+private const val THIRTY_DAYS_MS = 30L * 24 * 60 * 60 * 1000
+
+private fun computeShowAllFilesPrompt(hasAccess: Boolean, dismissedAtMs: Long): Boolean =
+    Build.VERSION.SDK_INT >= 30 && !hasAccess &&
+        (dismissedAtMs <= 0L || (System.currentTimeMillis() - dismissedAtMs) >= THIRTY_DAYS_MS)

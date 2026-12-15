@@ -17,6 +17,7 @@ data class DocumentRef(
     val kind: FileKind,
     val detail: String,
     val readingMode: Boolean = false,
+    val folder: String = "",
 )
 
 /** A book (EPUB or PDF) saved in the user's Library catalogue with an extracted cover thumbnail. */
