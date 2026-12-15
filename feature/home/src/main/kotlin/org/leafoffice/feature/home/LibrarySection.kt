@@ -65,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -709,6 +710,8 @@ private fun BookCoverThumbnail(book: LibraryBook, modifier: Modifier = Modifier)
             bitmap = coverBmp,
             contentDescription = book.doc.name,
             contentScale = ContentScale.Crop,
+            alignment = Alignment.TopCenter,
+            filterQuality = FilterQuality.High,
             modifier = modifier.clip(RoundedCornerShape(12.dp)),
         )
     } else {

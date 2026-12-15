@@ -7,33 +7,47 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.leafoffice.core.data.SafeZip
 import org.leafoffice.core.model.DocumentRef
 import org.leafoffice.core.model.FileKind
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
-import org.leafoffice.core.data.SafeZip
 
 /**
  * Extracts and caches a cover thumbnail (first PDF page or EPUB cover image) into `filesDir/covers/`
- * so the Library catalogue renders instantly without reopening every book.
+ * bucketed to multiples of 240 px so tiles render crisply at any size.
  */
-internal suspend fun extractCoverThumbnail(context: Context, doc: DocumentRef): String? =
+internal suspend fun extractCoverThumbnail(
+    context: Context,
+    doc: DocumentRef,
+    widthPx: Int = 480,
+): String? =
     withContext(Dispatchers.IO) {
         runCatching {
+            val bucket = (((widthPx.coerceIn(240, 1080) + 239) / 240) * 240).coerceIn(240, 1080)
             val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
-            val outFile = File(coversDir, "${doc.uri.hashCode().toUInt()}.png")
+            val outFile = File(coversDir, "${doc.uri.hashCode().toUInt()}_w$bucket.webp")
+            if (outFile.exists() && outFile.length() > 0L) {
+                return@withContext outFile.absolutePath
+            }
             val bitmap: Bitmap? = when {
-                doc.kind == FileKind.Pdf -> extractPdfCover(context, Uri.parse(doc.uri))
-                doc.name.endsWith(".epub", ignoreCase = true) -> extractEpubCover(context, Uri.parse(doc.uri))
+                doc.kind == FileKind.Pdf -> extractPdfCover(context, Uri.parse(doc.uri), bucket)
+                doc.name.endsWith(".epub", ignoreCase = true) -> extractEpubCover(context, Uri.parse(doc.uri), bucket)
                 else -> null
             }
             if (bitmap == null) return@withContext null
             try {
+                val fmt = if (Build.VERSION.SDK_INT >= 30) {
+                    Bitmap.CompressFormat.WEBP_LOSSY
+                } else {
+                    @Suppress("DEPRECATION")
+                    Bitmap.CompressFormat.WEBP
+                }
                 FileOutputStream(outFile).use { fos ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 90, fos)
+                    bitmap.compress(fmt, 90, fos)
                 }
                 outFile.absolutePath
             } finally {
@@ -42,14 +56,21 @@ internal suspend fun extractCoverThumbnail(context: Context, doc: DocumentRef): 
         }.getOrNull()
     }
 
-private fun extractPdfCover(context: Context, uri: Uri): Bitmap? {
+internal fun coverCacheFile(context: Context, doc: DocumentRef, widthPx: Int): File {
+    val bucket = (((widthPx.coerceIn(240, 1080) + 239) / 240) * 240).coerceIn(240, 1080)
+    return File(File(context.filesDir, "covers"), "${doc.uri.hashCode().toUInt()}_w$bucket.webp")
+}
+
+private fun extractPdfCover(context: Context, uri: Uri, widthPx: Int): Bitmap? {
     val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
     return pfd.use { fd ->
         PdfRenderer(fd).use { renderer ->
             if (renderer.pageCount <= 0) return@use null
             renderer.openPage(0).use { page ->
-                val targetW = 320
-                val targetH = ((targetW.toFloat() / page.width.coerceAtLeast(1)) * page.height).toInt().coerceIn(200, 560)
+                val targetW = widthPx.coerceIn(240, 1080)
+                val targetH = ((targetW.toFloat() / page.width.coerceAtLeast(1)) * page.height)
+                    .toInt()
+                    .coerceAtLeast(1)
                 val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                 Canvas(bmp).drawColor(Color.WHITE)
                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -59,22 +80,18 @@ private fun extractPdfCover(context: Context, uri: Uri): Bitmap? {
     }
 }
 
-private fun extractEpubCover(context: Context, uri: Uri): Bitmap? {
+private fun extractEpubCover(context: Context, uri: Uri, widthPx: Int): Bitmap? {
     val bytes = context.contentResolver.openInputStream(uri)?.use { SafeZip.readAllBounded(it) } ?: return null
     val images = SafeZip.entryNames(bytes).filter { name ->
         val lower = name.lowercase()
         lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")
     }
-    // The image named "cover" if there is one; otherwise the first real (not icon-sized) image.
     val candidates = images.filter { it.lowercase().contains("cover") }.take(1).ifEmpty { images.take(6) }.toSet()
     if (candidates.isEmpty()) return null
     val read = SafeZip.readEntries(bytes) { it in candidates }
     val chosen = read.values.firstOrNull { candidates.size == 1 || it.size > 4096 } ?: return null
-    return decodeSampled(chosen, COVER_TARGET_PX)
+    return decodeSampled(chosen, widthPx.coerceIn(240, 1080))
 }
-
-/** Covers are shown small: decode at roughly [target] px wide instead of full size. */
-private const val COVER_TARGET_PX = 480
 
 private fun decodeSampled(bytes: ByteArray, target: Int): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

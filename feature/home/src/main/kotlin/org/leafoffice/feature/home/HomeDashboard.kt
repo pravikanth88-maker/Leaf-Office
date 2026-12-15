@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -57,6 +58,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -65,6 +67,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,23 +77,31 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.leafoffice.core.data.AppPalette
+import org.leafoffice.core.data.DocPreviewData
+import org.leafoffice.core.data.MiniPreviewExtractor
+import org.leafoffice.core.data.SafeZip
+import org.leafoffice.core.data.SheetPreviewData
 import org.leafoffice.core.data.TextSize
 import org.leafoffice.core.data.ThemeMode
 import org.leafoffice.core.designsystem.component.FileKindBadge
 import org.leafoffice.core.designsystem.component.FileRow
 import org.leafoffice.core.designsystem.component.color
 import org.leafoffice.core.designsystem.component.pressScale
+import org.leafoffice.core.designsystem.theme.LeafMotion
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.core.model.DocumentRef
 import org.leafoffice.core.model.FileKind
 import java.io.File
 import kotlin.math.absoluteValue
+import kotlin.math.roundToInt
 
 private const val MAX_STACK_DOCS = 6
 
 private data class StackPeek(
     val cover: ImageBitmap? = null,
     val lines: List<String> = emptyList(),
+    val sheetPreview: SheetPreviewData? = null,
+    val docPreview: DocPreviewData? = null,
 )
 
 @Composable
@@ -298,9 +309,7 @@ private fun VerticalDocumentStack(
         val interaction = remember { MutableInteractionSource() }
 
         var peek by remember(doc.uri) { mutableStateOf(StackPeek()) }
-        LaunchedEffect(doc.uri) {
-            peek = loadStackPeek(context, doc)
-        }
+        val densityPx = LocalDensity.current.density
 
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -357,22 +366,41 @@ private fun VerticalDocumentStack(
                         )
                     }
                 }
-                Box(
+                BoxWithConstraints(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .padding(LeafSpacing.m),
                 ) {
+                    val widthPx = (maxWidth.value * densityPx).roundToInt().coerceIn(240, 1080)
+                    LaunchedEffect(doc.uri, widthPx) {
+                        peek = loadStackPeek(context, doc, widthPx)
+                    }
+                    val coverAlpha by animateFloatAsState(
+                        targetValue = if (peek.cover != null) 1f else 0f,
+                        animationSpec = LeafMotion.standard(),
+                        label = "coverFade",
+                    )
                     when {
                         peek.cover != null -> {
                             Image(
                                 bitmap = peek.cover!!,
                                 contentDescription = doc.name,
                                 contentScale = ContentScale.Crop,
+                                alignment = Alignment.TopCenter,
+                                filterQuality = FilterQuality.High,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clip(RoundedCornerShape(12.dp)),
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .graphicsLayer { alpha = coverAlpha },
                             )
+                        }
+                        peek.sheetPreview != null && peek.sheetPreview!!.rows.isNotEmpty() -> {
+                            SheetMiniPreview(peek.sheetPreview!!, Modifier.fillMaxSize())
+                        }
+                        peek.docPreview != null &&
+                            (!peek.docPreview!!.heading.isNullOrBlank() || peek.docPreview!!.lines.isNotEmpty()) -> {
+                            DocMiniPreview(peek.docPreview!!, Modifier.fillMaxSize())
                         }
                         peek.lines.isNotEmpty() -> {
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -396,22 +424,47 @@ private fun VerticalDocumentStack(
     }
 }
 
-private suspend fun loadStackPeek(context: Context, doc: DocumentRef): StackPeek =
+private suspend fun loadStackPeek(context: Context, doc: DocumentRef, widthPx: Int = 480): StackPeek =
     withContext(Dispatchers.IO) {
-        val coversDir = File(context.filesDir, "covers")
-        val cachedFile = File(coversDir, "${doc.uri.hashCode().toUInt()}.png")
+        val cachedFile = coverCacheFile(context, doc, widthPx)
         if (cachedFile.exists()) {
             val bmp = runCatching { BitmapFactory.decodeFile(cachedFile.absolutePath)?.asImageBitmap() }.getOrNull()
             if (bmp != null) return@withContext StackPeek(cover = bmp)
         }
         if (doc.kind == FileKind.Pdf || doc.name.endsWith(".epub", ignoreCase = true)) {
-            val path = extractCoverThumbnail(context, doc)
+            val path = extractCoverThumbnail(context, doc, widthPx)
             if (path != null) {
                 val bmp = runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
                 if (bmp != null) return@withContext StackPeek(cover = bmp)
             }
         }
-        if (doc.kind == FileKind.Text || doc.name.endsWith(".csv", ignoreCase = true) || doc.name.endsWith(".tsv", ignoreCase = true)) {
+        if (doc.kind == FileKind.Spreadsheet || doc.name.endsWith(".csv", true) || doc.name.endsWith(".tsv", true) ||
+            doc.name.endsWith(".xlsx", true) || doc.name.endsWith(".ods", true)
+        ) {
+            val cached = MiniPreviewExtractor.getCachedSheet(doc.uri)
+            if (cached != null) return@withContext StackPeek(sheetPreview = cached)
+            val parsed = runCatching {
+                val bytes = context.contentResolver.openInputStream(Uri.parse(doc.uri))?.use { SafeZip.readAllBounded(it) }
+                if (bytes != null) MiniPreviewExtractor.extractSheetMiniPreview(bytes, doc.name) else null
+            }.getOrNull()
+            if (parsed != null && parsed.rows.isNotEmpty()) {
+                MiniPreviewExtractor.putCachedSheet(doc.uri, parsed)
+                return@withContext StackPeek(sheetPreview = parsed)
+            }
+        }
+        if (doc.kind == FileKind.Document || doc.name.endsWith(".docx", true) || doc.name.endsWith(".odt", true)) {
+            val cached = MiniPreviewExtractor.getCachedDoc(doc.uri)
+            if (cached != null) return@withContext StackPeek(docPreview = cached)
+            val parsed = runCatching {
+                val bytes = context.contentResolver.openInputStream(Uri.parse(doc.uri))?.use { SafeZip.readAllBounded(it) }
+                if (bytes != null) MiniPreviewExtractor.extractDocMiniPreview(bytes, doc.name) else null
+            }.getOrNull()
+            if (parsed != null && (!parsed.heading.isNullOrBlank() || parsed.lines.isNotEmpty())) {
+                MiniPreviewExtractor.putCachedDoc(doc.uri, parsed)
+                return@withContext StackPeek(docPreview = parsed)
+            }
+        }
+        if (doc.kind == FileKind.Text) {
             val lines = runCatching {
                 context.contentResolver.openInputStream(Uri.parse(doc.uri))?.bufferedReader()?.use { reader ->
                     buildList {
