@@ -240,7 +240,8 @@ private fun DefaultAppStatusRow(
             DefaultHandlerState.NoDefault -> {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Next time you open a ${status.label} from Files, Gmail or WhatsApp, choose Leaf Office and tap Always.",
+                    "Next time you open ${if (status.label.first().uppercaseChar() in "AEIOU") "an" else "a"} ${status.label} file " +
+                        "from Files, Gmail or WhatsApp, choose Leaf Office and tap Always.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
