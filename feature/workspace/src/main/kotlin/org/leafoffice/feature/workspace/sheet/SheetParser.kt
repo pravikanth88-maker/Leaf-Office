@@ -8,13 +8,6 @@ import org.leafoffice.core.data.SafeZip
 
 internal data class ParsedWorkbook(val sheets: List<SheetTable>, val lossless: Boolean)
 
-data class SheetTable(
-    val name: String,
-    val rows: List<List<String>>,
-) {
-    val columnCount: Int = rows.maxOfOrNull { it.size } ?: 0
-}
-
 /**
  * Pure-JVM parser for CSV/TSV, XLSX, and ODS files so spreadsheets work offline with zero native
  * dependencies and can be unit-tested directly on the JVM.
