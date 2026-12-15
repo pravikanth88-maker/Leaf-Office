@@ -10,8 +10,11 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -63,6 +66,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     )
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
+    private var lastCleared: List<DocumentRef> = emptyList()
+    private val _recentsClearedEvent = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val recentsClearedEvent: SharedFlow<String> = _recentsClearedEvent.asSharedFlow()
+
     init {
         viewModelScope.launch {
             val version = runCatching { LeafEngine.version() }.getOrNull()
@@ -106,7 +113,27 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun removeRecent(doc: DocumentRef) = data.removeRecent(doc.uri)
+    fun removeRecent(doc: DocumentRef) {
+        val old = _state.value.recents
+        lastCleared = old
+        data.removeRecent(doc.uri)
+        _recentsClearedEvent.tryEmit("Removed from recents. Your files are not deleted.")
+    }
+
+    fun clearRecents() {
+        val old = data.clearRecents()
+        if (old.isNotEmpty()) {
+            lastCleared = old
+            _recentsClearedEvent.tryEmit("Recent list cleared. Your files are not deleted.")
+        }
+    }
+
+    fun undoClear() {
+        if (lastCleared.isNotEmpty()) {
+            data.restoreRecents(lastCleared)
+            lastCleared = emptyList()
+        }
+    }
 
     fun removeRecents(uris: Set<String>) {
         uris.forEach(data::removeRecent)

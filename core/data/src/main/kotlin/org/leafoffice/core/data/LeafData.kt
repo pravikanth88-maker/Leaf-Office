@@ -117,6 +117,16 @@ class LeafData private constructor(context: Context) {
         }
     }
 
+    fun clearRecents(): List<DocumentRef> {
+        val old = _recents.value
+        updateRecents { emptyList() }
+        return old
+    }
+
+    fun restoreRecents(list: List<DocumentRef>) {
+        updateRecents { list.take(MAX_RECENTS) }
+    }
+
     fun addLibraryBook(book: LibraryBook) = updateLibrary { list ->
         listOf(book) + list.filterNot { it.doc.uri == book.doc.uri }
     }

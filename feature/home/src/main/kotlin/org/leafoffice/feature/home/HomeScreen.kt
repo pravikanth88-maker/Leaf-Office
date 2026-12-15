@@ -61,10 +61,13 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -90,7 +93,10 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.leafoffice.core.data.AppPalette
 import org.leafoffice.core.data.TextSize
 import org.leafoffice.core.data.ThemeMode
@@ -208,6 +214,9 @@ fun HomeRoute(
         onRecentClick = onOpenDocument,
         onRemoveBook = viewModel::removeLibraryBook,
         onRemoveRecent = viewModel::removeRecent,
+        onClearRecents = viewModel::clearRecents,
+        onUndoClearRecents = viewModel::undoClear,
+        recentsClearedEvents = viewModel.recentsClearedEvent,
         onRemoveRecents = viewModel::removeRecents,
         onMoveRecent = viewModel::moveRecent,
         onMessageShown = viewModel::onMessageShown,
@@ -240,6 +249,9 @@ fun HomeScreen(
     onSortByFormat: () -> Unit = {},
     onRemoveBook: (String) -> Unit = {},
     onRemoveRecent: (DocumentRef) -> Unit = {},
+    onClearRecents: () -> Unit = {},
+    onUndoClearRecents: () -> Unit = {},
+    recentsClearedEvents: Flow<String> = emptyFlow(),
     onRemoveRecents: (Set<String>) -> Unit = {},
     onMoveRecent: (Int, Int) -> Unit = { _, _ -> },
 ) {
@@ -275,6 +287,23 @@ fun HomeScreen(
         state.message?.let {
             snackbar.showSnackbar(it)
             onMessageShown()
+        }
+    }
+    LaunchedEffect(recentsClearedEvents) {
+        recentsClearedEvents.collect { msg ->
+            snackbar.currentSnackbarData?.dismiss()
+            val result = withTimeoutOrNull(6000L) {
+                snackbar.showSnackbar(
+                    message = msg,
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Indefinite,
+                )
+            }
+            if (result == null) {
+                snackbar.currentSnackbarData?.dismiss()
+            } else if (result == SnackbarResult.ActionPerformed) {
+                onUndoClearRecents()
+            }
         }
     }
 
@@ -366,6 +395,7 @@ fun HomeScreen(
                             state = state,
                             onAddFile = { onOpen(Mime.ALL) },
                             onOpenDocument = onRecentClick,
+                            onRemoveRecent = onRemoveRecent,
                             onLinkDownloads = onLinkDownloads,
                             onRefreshDownloads = onRefreshDownloads,
                             onThemeChange = onThemeChange,
@@ -379,6 +409,7 @@ fun HomeScreen(
                             onImagesToPdf = { imagePicker.launch(arrayOf("image/*")) },
                             onRecentClick = onRecentClick,
                             onRemoveRecent = onRemoveRecent,
+                            onClearRecents = onClearRecents,
                             onRemoveRecents = onRemoveRecents,
                             onMoveRecent = onMoveRecent,
                             onThemeChange = onThemeChange,
@@ -417,6 +448,7 @@ private fun OfficeWorkspaceContent(
     onImagesToPdf: () -> Unit,
     onRecentClick: (DocumentRef, Rect?) -> Unit,
     onRemoveRecent: (DocumentRef) -> Unit,
+    onClearRecents: () -> Unit,
     onRemoveRecents: (Set<String>) -> Unit,
     onMoveRecent: (Int, Int) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
@@ -609,7 +641,21 @@ private fun OfficeWorkspaceContent(
                     }
                 }
 
-                item(key = "recent-title") { SectionHeader("Recent") }
+                item(key = "recent-title") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            SectionHeader("Recent")
+                        }
+                        if (state.recents.isNotEmpty()) {
+                            TextButton(onClick = onClearRecents) {
+                                Text("Clear")
+                            }
+                        }
+                    }
+                }
                 if (filteredRecents.isEmpty()) {
                     item(key = "empty") {
                         EmptyState(

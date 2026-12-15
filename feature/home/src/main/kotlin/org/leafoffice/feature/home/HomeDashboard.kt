@@ -1,15 +1,18 @@
 package org.leafoffice.feature.home
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +39,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -109,6 +114,7 @@ internal fun HomeDashboardContent(
     state: HomeUiState,
     onAddFile: () -> Unit,
     onOpenDocument: (DocumentRef, Rect?) -> Unit,
+    onRemoveRecent: (DocumentRef) -> Unit = {},
     onLinkDownloads: () -> Unit,
     onRefreshDownloads: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
@@ -171,6 +177,7 @@ internal fun HomeDashboardContent(
                         VerticalDocumentStack(
                             docs = recentStack,
                             onOpenDocument = onOpenDocument,
+                            onRemoveRecent = onRemoveRecent,
                             onAddFile = onAddFile,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
@@ -210,6 +217,7 @@ internal fun HomeDashboardContent(
                     VerticalDocumentStack(
                         docs = recentStack,
                         onOpenDocument = onOpenDocument,
+                        onRemoveRecent = onRemoveRecent,
                         onAddFile = onAddFile,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -255,10 +263,12 @@ internal fun HomeDashboardContent(
  * Uses clean positive/small page spacing so VerticalPager swipes smoothly, while applying
  * translationY + scale + rotationX + zIndex in graphicsLayer for the overlapping 3D stack feel.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VerticalDocumentStack(
     docs: List<DocumentRef>,
     onOpenDocument: (DocumentRef, Rect?) -> Unit,
+    onRemoveRecent: (DocumentRef) -> Unit,
     onAddFile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -309,6 +319,7 @@ private fun VerticalDocumentStack(
         val interaction = remember { MutableInteractionSource() }
 
         var peek by remember(doc.uri) { mutableStateOf(StackPeek()) }
+        var menuOpen by remember(doc.uri) { mutableStateOf(false) }
         val densityPx = LocalDensity.current.density
 
         Surface(
@@ -340,11 +351,50 @@ private fun VerticalDocumentStack(
                 }
                 .onGloballyPositioned { bounds = it.boundsInRoot() }
                 .pressScale(interaction, pressedScale = 0.97f)
-                .clickable(interactionSource = interaction, indication = ripple()) {
-                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                    onOpenDocument(doc, bounds)
-                },
+                .combinedClickable(
+                    interactionSource = interaction,
+                    indication = ripple(),
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onOpenDocument(doc, bounds)
+                    },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menuOpen = true
+                    },
+                ),
         ) {
+            Box(Modifier.fillMaxSize()) {
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Open") },
+                        onClick = {
+                            menuOpen = false
+                            onOpenDocument(doc, bounds)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Remove from recents") },
+                        onClick = {
+                            menuOpen = false
+                            onRemoveRecent(doc)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Share") },
+                        onClick = {
+                            menuOpen = false
+                            try {
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "*/*"
+                                    putExtra(Intent.EXTRA_STREAM, Uri.parse(doc.uri))
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(send, "Share ${doc.name}"))
+                            } catch (_: Exception) {}
+                        },
+                    )
+                }
             Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier
@@ -419,6 +469,7 @@ private fun VerticalDocumentStack(
                         else -> StackPreviewCanvas(doc.kind, Modifier.fillMaxSize())
                     }
                 }
+            }
             }
         }
     }
