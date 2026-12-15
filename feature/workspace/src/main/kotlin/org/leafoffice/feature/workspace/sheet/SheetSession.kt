@@ -391,6 +391,42 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         }
     }
 
+    fun insertStatsFormula(fnName: String) {
+        commitFormula()
+        val norm = selection.normalized()
+        val target = findStatsInsertTarget(sheet, norm)
+        val formula = "=$fnName(${norm.toA1()})"
+        setCell(target.row, target.col, formula)
+        select(target.row, target.col)
+    }
+
+    fun addTotalsRow() {
+        commitFormula()
+        val norm = selection.normalized()
+        val targetRow = norm.bottom + 1
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            val rows = table.rows.map { it.toMutableList() }.toMutableList()
+            while (rows.size <= targetRow) rows.add(mutableListOf())
+            for (c in norm.left..norm.right) {
+                while (rows[targetRow].size <= c) rows[targetRow].add("")
+                val colRange = CellRange(norm.top, c, norm.bottom, c).toA1()
+                rows[targetRow][c] = "=SUM($colRange)"
+            }
+            all.toMutableList().apply { set(selectedSheet, table.copy(rows = rows.map { it.toList() })) }
+        }
+        selectRange(CellRef(targetRow, norm.left), CellRef(targetRow, norm.right))
+    }
+
+    fun removeDuplicates() {
+        commitFormula()
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            all.toMutableList().apply { set(selectedSheet, removeDuplicateRowsInTable(table, selection)) }
+        }
+        syncFormula()
+    }
+
     fun sortColumn(ascending: Boolean) {
         commitFormula()
         mutate { all ->

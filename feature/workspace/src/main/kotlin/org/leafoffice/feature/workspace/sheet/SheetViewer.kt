@@ -1,5 +1,8 @@
 package org.leafoffice.feature.workspace.sheet
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,17 +32,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,6 +95,7 @@ internal fun SheetViewer(
     val ribbon = LocalRibbonVisible.current
     var fxMenuOpen by remember { mutableStateOf(false) }
     var toolsOpen by remember { mutableStateOf(false) }
+    var statsSheetOpen by remember { mutableStateOf(false) }
 
     val zoom = ui.zoomOf(window.id)
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -108,16 +116,9 @@ internal fun SheetViewer(
             is SheetSession.Load.Error -> EditorMessage(load.message, Modifier.align(Alignment.Center))
             SheetSession.Load.Ready -> {
                 val sheet = session.sheet
-                val rows = sheet.rows
-                val selectedCol = session.selectedCol
-
-                // Excel-style summary of the selected column.
-                val colStats = remember(rows, selectedCol) {
-                    val nums = rows.mapNotNull { row ->
-                        val raw = row.getOrNull(selectedCol).orEmpty()
-                        if (raw.isBlank()) null else FormulaEngine.evaluate(raw, rows).toDoubleOrNull()
-                    }
-                    if (nums.isEmpty()) null else Triple(nums.sum(), nums.average(), nums.size)
+                val multiSelected = (session.selection.rowCount * session.selection.colCount) >= 2
+                val selStats = remember(sheet.rows, session.selection, session.evaluatedCache, multiSelected) {
+                    if (multiSelected) statsForRange(sheet, session.selection, session.evaluatedCache) else null
                 }
 
                 if (isPhone) {
@@ -132,6 +133,13 @@ internal fun SheetViewer(
                             onZoomChange = { ui.setZoom(window.id, it) },
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
+                        if (selStats != null) {
+                            SelectionStatsChipRow(
+                                stats = selStats,
+                                onClick = { statsSheetOpen = true },
+                                modifier = Modifier.padding(horizontal = LeafSpacing.s, vertical = 2.dp),
+                            )
+                        }
                         SheetPhoneFormulaBar(session = session)
                     }
                     if (toolsOpen) {
@@ -328,25 +336,120 @@ internal fun SheetViewer(
                                     }
                                 }
                             }
-                            if (colStats != null) {
-                                val (sum, avg, count) = colStats
-                                Text(
-                                    "Sum ${formatStat(sum)} · Avg ${formatStat(avg)} · Count $count",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                            if (selStats != null) {
+                                SelectionStatsChipRow(
+                                    stats = selStats,
+                                    onClick = { statsSheetOpen = true },
                                 )
+                                IconButton(onClick = { statsSheetOpen = true }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.Bolt, contentDescription = "Quick analysis", modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
                 }
+                }
+                if (statsSheetOpen && selStats != null) {
+                    SelectionStatsSheet(
+                        stats = selStats,
+                        session = session,
+                        onDismiss = { statsSheetOpen = false },
+                    )
                 }
             }
         }
     }
 }
 
-private fun formatStat(value: Double): String =
-    if (value % 1.0 == 0.0 && kotlin.math.abs(value) < 1e15) value.toLong().toString()
-    else String.format(Locale.ROOT, "%.2f", value)
+@Composable
+private fun SelectionStatsChipRow(
+    stats: Stats,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val text = buildString {
+        if (stats.sum != null && stats.average != null) {
+            append("Sum ${formatStatNumber(stats.sum)} · Avg ${formatStatNumber(stats.average)} · ")
+        }
+        append("Count ${stats.count}")
+    }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = modifier.clickable(onClick = onClick),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectionStatsSheet(
+    stats: Stats,
+    session: SheetSession,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    fun copyText(value: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("Stat", value))
+        session.status = "Copied $value"
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = LeafSpacing.m, vertical = LeafSpacing.s),
+            verticalArrangement = Arrangement.spacedBy(LeafSpacing.xs),
+        ) {
+            Text("Selection summary (${session.selection.toA1()})", style = MaterialTheme.typography.titleSmall)
+            val rows = listOfNotNull(
+                stats.sum?.let { Triple("Sum", formatStatNumber(it), "SUM") },
+                stats.average?.let { Triple("Average", formatStatNumber(it), "AVERAGE") },
+                Triple("Count", stats.count.toString(), "COUNTA"),
+                Triple("Numeric count", stats.numericCount.toString(), "COUNT"),
+                stats.min?.let { Triple("Min", formatStatNumber(it), "MIN") },
+                stats.max?.let { Triple("Max", formatStatNumber(it), "MAX") },
+            )
+            rows.forEach { (label, valStr, fn) ->
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text(valStr, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 8.dp))
+                    IconButton(onClick = { copyText(valStr) }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy $label", modifier = Modifier.size(16.dp))
+                    }
+                    TextButton(onClick = {
+                        session.insertStatsFormula(fn)
+                        onDismiss()
+                    }) {
+                        Text("Insert $fn")
+                    }
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = LeafSpacing.xs))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Text("Quick analysis", style = MaterialTheme.typography.titleSmall)
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = LeafSpacing.l),
+                horizontalArrangement = Arrangement.spacedBy(LeafSpacing.s),
+            ) {
+                OutlinedButton(onClick = { session.addTotalsRow(); onDismiss() }) { Text("Totals") }
+                OutlinedButton(onClick = { session.sortColumn(true); onDismiss() }) { Text("Sort A→Z") }
+                OutlinedButton(onClick = { session.removeDuplicates(); onDismiss() }) { Text("Dedup") }
+            }
+        }
+    }
+}
