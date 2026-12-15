@@ -24,6 +24,7 @@ internal data class PdfStroke(
     val page: Int,
     val points: List<Offset>,
     val isHighlight: Boolean,
+    val widthScale: Float = 1f,
 )
 
 internal data class PdfNote(
@@ -66,6 +67,13 @@ internal class PdfViewerState {
         strokes.add(stroke)
         markupOrder.add(true)
         markupDirty = true
+    }
+
+    fun eraseStrokesNear(page: Int, normPoint: Offset, radius: Float = 0.035f) {
+        val removed = strokes.removeAll { s ->
+            s.page == page && s.points.any { pt -> (pt - normPoint).getDistance() <= radius }
+        }
+        if (removed) markupDirty = true
     }
 
     fun addNote(note: PdfNote) {

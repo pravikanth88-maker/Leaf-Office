@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,6 +76,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import org.leafoffice.feature.workspace.input.PalmRejectionTracker
+import org.leafoffice.feature.workspace.input.isEraser
+import org.leafoffice.feature.workspace.input.isSideButtonPressed
+import org.leafoffice.feature.workspace.input.isStylus
+import org.leafoffice.feature.workspace.input.pressureToScale
+import org.leafoffice.feature.workspace.input.stylusHover
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -354,6 +363,9 @@ private fun PdfPage(
 ) {
     val image = rememberPageImage(session, index, renderWidth(widthPx, aspect))
     val activePoints = remember { mutableStateListOf<Offset>() }
+    var activeScale by remember { mutableFloatStateOf(1f) }
+    var hoverPos by remember { mutableStateOf<Offset?>(null) }
+    val palmRejection = remember { PalmRejectionTracker() }
     val pageStrokes = viewer.strokes.filter { it.page == index }
     val pageNotes = viewer.notes.filter { it.page == index }
     val tool = viewer.activeTool
@@ -363,6 +375,10 @@ private fun PdfPage(
             .exactSize(widthPx, heightPx)
             .shadow(3.dp, RoundedCornerShape(2.dp))
             .background(if (night) NIGHT_PAPER else Color.White)
+            .stylusHover { pos ->
+                hoverPos = pos
+                if (pos != null) palmRejection.recordStylus()
+            }
             .then(
                 if (tool == PdfTool.Note) {
                     Modifier.pointerInput(index, tool) {
@@ -374,37 +390,62 @@ private fun PdfPage(
                             viewer.pendingNote = index to norm
                         }
                     }
-                } else if (tool == PdfTool.Highlight || tool == PdfTool.Draw || tool == PdfTool.Sign) {
+                } else {
                     Modifier.pointerInput(index, tool) {
-                        detectDragGestures(
-                            onDragStart = { start ->
-                                val norm = Offset(
-                                    (start.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
-                                    (start.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f),
-                                )
-                                activePoints.clear()
-                                activePoints.add(norm)
-                            },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                val norm = Offset(
-                                    (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
-                                    (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f),
-                                )
-                                activePoints.add(norm)
-                            },
-                            onDragEnd = {
-                                if (activePoints.size >= 2) {
-                                    viewer.addStroke(
-                                        PdfStroke(index, activePoints.toList(), isHighlight = tool == PdfTool.Highlight),
-                                    )
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val stylus = down.isStylus
+                            if (stylus) {
+                                palmRejection.recordStylus()
+                            } else if (tool == PdfTool.None || palmRejection.shouldRejectTouch()) {
+                                return@awaitEachGesture
+                            }
+                            val w = size.width.coerceAtLeast(1)
+                            val h = size.height.coerceAtLeast(1)
+                            fun toNorm(p: Offset) = Offset((p.x / w).coerceIn(0f, 1f), (p.y / h).coerceIn(0f, 1f))
+
+                            var erasing = down.isEraser || currentEvent.isSideButtonPressed()
+                            activeScale = if (stylus) pressureToScale(down.pressure) else 1f
+                            activePoints.clear()
+                            if (erasing) {
+                                viewer.eraseStrokesNear(index, toNorm(down.position))
+                            } else {
+                                activePoints.add(toNorm(down.position))
+                            }
+                            down.consume()
+
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!ch.pressed) {
+                                    if (!erasing && activePoints.size >= 2) {
+                                        viewer.addStroke(
+                                            PdfStroke(
+                                                page = index,
+                                                points = activePoints.toList(),
+                                                isHighlight = tool == PdfTool.Highlight,
+                                                widthScale = activeScale,
+                                            ),
+                                        )
+                                    }
+                                    activePoints.clear()
+                                    break
                                 }
-                                activePoints.clear()
-                            },
-                            onDragCancel = { activePoints.clear() },
-                        )
+                                if (ch.isStylus) palmRejection.recordStylus()
+                                erasing = erasing || ch.isEraser || ev.isSideButtonPressed()
+                                val norm = toNorm(ch.position)
+                                if (erasing) {
+                                    activePoints.clear()
+                                    viewer.eraseStrokesNear(index, norm)
+                                } else {
+                                    activeScale = if (ch.isStylus) pressureToScale(ch.pressure) else 1f
+                                    activePoints.add(norm)
+                                }
+                                ch.consume()
+                            }
+                        }
                     }
-                } else Modifier,
+                },
             )
             .drawWithContent {
                 drawContent()
@@ -427,7 +468,7 @@ private fun PdfPage(
                         }
                     }
                 }
-                fun drawNormalizedStroke(pts: List<Offset>, isHighlight: Boolean) {
+                fun drawNormalizedStroke(pts: List<Offset>, isHighlight: Boolean, widthScale: Float) {
                     if (pts.size < 2) return
                     val path = Path().apply {
                         moveTo(pts.first().x * size.width, pts.first().y * size.height)
@@ -439,15 +480,22 @@ private fun PdfPage(
                         path = path,
                         color = if (isHighlight) Color(0xFFFFEB3B).copy(alpha = 0.45f) else Color(0xFF1B6B47),
                         style = Stroke(
-                            width = if (isHighlight) 16.dp.toPx() else 2.5.dp.toPx(),
+                            width = (if (isHighlight) 16.dp.toPx() else 2.5.dp.toPx()) * widthScale,
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round,
                         ),
                         blendMode = if (isHighlight && !night) BlendMode.Multiply else BlendMode.SrcOver,
                     )
                 }
-                pageStrokes.forEach { drawNormalizedStroke(it.points, it.isHighlight) }
-                if (activePoints.isNotEmpty()) drawNormalizedStroke(activePoints, tool == PdfTool.Highlight)
+                pageStrokes.forEach { drawNormalizedStroke(it.points, it.isHighlight, it.widthScale) }
+                if (activePoints.isNotEmpty()) drawNormalizedStroke(activePoints, tool == PdfTool.Highlight, activeScale)
+                hoverPos?.let { hp ->
+                    drawCircle(
+                        color = if (tool == PdfTool.Highlight) Color(0xFFFFEB3B).copy(alpha = 0.65f) else Color(0xFF1B6B47),
+                        radius = if (tool == PdfTool.Highlight) 8.dp.toPx() else 3.dp.toPx(),
+                        center = hp,
+                    )
+                }
                 pageNotes.forEach { note ->
                     val cx = note.at.x * size.width
                     val cy = note.at.y * size.height

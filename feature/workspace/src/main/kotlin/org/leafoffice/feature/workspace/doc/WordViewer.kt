@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.leafoffice.core.designsystem.theme.LeafSpacing
+import org.leafoffice.feature.workspace.input.leafStylusHandwriting
 import org.leafoffice.feature.workspace.Cmd
 import org.leafoffice.feature.workspace.DocWindow
 import org.leafoffice.feature.workspace.EditorBar
@@ -150,7 +151,8 @@ internal fun WordViewer(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .verticalScroll(rememberScrollState())
-                                    .padding(LeafSpacing.xl),
+                                    .padding(LeafSpacing.xl)
+                                    .leafStylusHandwriting { },
                             )
                         } else {
                             // Lazy, so long documents open and scroll without laying out every line.

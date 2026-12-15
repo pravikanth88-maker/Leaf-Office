@@ -79,6 +79,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import org.leafoffice.feature.workspace.input.PalmRejectionTracker
+import org.leafoffice.feature.workspace.input.isSideButtonPressed
+import org.leafoffice.feature.workspace.input.isStylus
+import org.leafoffice.feature.workspace.input.leafStylusHandwriting
+import org.leafoffice.feature.workspace.input.stylusHover
 import org.leafoffice.feature.workspace.sheet.chart.ChartOverlayLayer
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -206,6 +211,8 @@ internal fun SheetGrid(
     }
 
     val editorFocusRequester = remember { FocusRequester() }
+    val palmRejection = remember { PalmRejectionTracker() }
+    var hoverEdgeDir by remember { mutableStateOf(0) }
     LaunchedEffect(session.editingInPlace) {
         if (session.editingInPlace) {
             editorFocusRequester.requestFocus()
@@ -273,6 +280,13 @@ internal fun SheetGrid(
         val maxScrollX = max(0f, colOffsets.totalWidthPx - (viewportW - rowNumWidthPx))
         val maxScrollY = max(0f, visRowCount * rowHeightPx - (viewportH - colHeaderHeightPx))
 
+        LaunchedEffect(hoverEdgeDir) {
+            while (hoverEdgeDir != 0) {
+                scrollY.snapTo((scrollY.value + hoverEdgeDir * 14f).coerceIn(0f, maxScrollY))
+                kotlinx.coroutines.delay(16L)
+            }
+        }
+
         LaunchedEffect(maxScrollX, maxScrollY) {
             if (scrollX.value > maxScrollX) scrollX.snapTo(maxScrollX)
             if (scrollY.value > maxScrollY) scrollY.snapTo(maxScrollY)
@@ -334,12 +348,32 @@ internal fun SheetGrid(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
+                .leafStylusHandwriting { session.startEditing() }
+                .stylusHover { pos ->
+                    if (pos == null) {
+                        hoverEdgeDir = 0
+                    } else {
+                        palmRejection.recordStylus()
+                        val edgePx = 48f * dpToPx
+                        hoverEdgeDir = when {
+                            pos.y in colHeaderHeightPx..(colHeaderHeightPx + edgePx) -> -1
+                            pos.y >= viewportH - edgePx -> 1
+                            else -> 0
+                        }
+                    }
+                }
                 .pointerInput(colCount, rowCount, maxScrollX, maxScrollY, zoomClamped) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val downPos = down.position
                         val downTime = System.currentTimeMillis()
-                        val rightClick = currentEvent.buttons.isSecondaryPressed
+                        val isStylus = down.isStylus
+                        if (isStylus) {
+                            palmRejection.recordStylus()
+                        } else if (palmRejection.shouldRejectTouch()) {
+                            return@awaitEachGesture
+                        }
+                        val rightClick = currentEvent.buttons.isSecondaryPressed || (isStylus && currentEvent.isSideButtonPressed())
                         if (rightClick) {
                             if (downPos.x >= rowNumWidthPx && downPos.y >= colHeaderHeightPx) {
                                 val r = screenToGridRow(downPos.y)
@@ -347,6 +381,23 @@ internal fun SheetGrid(
                                 if (!session.selection.contains(r, c)) session.select(r, c)
                             }
                             contextMenuAnchor = with(density) { DpOffset(downPos.x.toDp(), downPos.y.toDp()) }
+                            return@awaitEachGesture
+                        }
+                        if (isStylus && downPos.x >= rowNumWidthPx && downPos.y >= colHeaderHeightPx) {
+                            val anchor = CellRef(screenToGridRow(downPos.y), screenToGridCol(downPos.x))
+                            session.select(anchor.row, anchor.col)
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!ch.pressed) break
+                                palmRejection.recordStylus()
+                                if (ch.positionChanged()) {
+                                    val r = screenToGridRow(ch.position.y.coerceAtLeast(colHeaderHeightPx))
+                                    val c = screenToGridCol(ch.position.x.coerceAtLeast(rowNumWidthPx))
+                                    session.selectRange(anchor, CellRef(r, c))
+                                    ch.consume()
+                                }
+                            }
                             return@awaitEachGesture
                         }
 
@@ -856,7 +907,8 @@ internal fun SheetGrid(
                     .background(cellBgColor)
                     .border(2.dp, activeBorderColor)
                     .padding(horizontal = 7.dp, vertical = 6.dp)
-                    .focusRequester(editorFocusRequester),
+                    .focusRequester(editorFocusRequester)
+                    .leafStylusHandwriting { },
             )
         }
 
