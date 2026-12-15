@@ -71,18 +71,24 @@ internal object SheetParser {
     fun parseWorkbook(bytes: ByteArray): ParsedWorkbook {
         val names = SafeZip.entryNames(bytes)
         val entries = SafeZip.readEntries(bytes) { it.endsWith(".xml", ignoreCase = true) }
-        val lossless = names.isNotEmpty() && names.all(::isLeafXlsxPart)
+        val partsLossless = names.isNotEmpty() && names.all(::isLeafXlsxPart)
+        var unmodeled = false
         val sheets = when {
             entries.containsKey("content.xml") -> parseOds(entries["content.xml"]!!)
-            entries.keys.any { it.startsWith("xl/worksheets/") } -> parseXlsx(entries, keepFormulas = lossless)
+            entries.keys.any { it.startsWith("xl/worksheets/") } -> {
+                val (parsed, sheetLossless) = parseXlsxDetailed(entries, keepFormulas = true)
+                unmodeled = !sheetLossless
+                parsed
+            }
             else -> emptyList()
         }
-        return ParsedWorkbook(sheets, lossless && sheets.isNotEmpty())
+        return ParsedWorkbook(sheets, partsLossless && !unmodeled && sheets.isNotEmpty())
     }
 
     private fun isLeafXlsxPart(name: String): Boolean =
         name == "[Content_Types].xml" || name == "_rels/.rels" || name == "xl/workbook.xml" ||
-            name == "xl/_rels/workbook.xml.rels" || Regex("xl/worksheets/sheet\\d+\\.xml").matches(name)
+            name == "xl/_rels/workbook.xml.rels" || name == "xl/styles.xml" || name == "xl/sharedStrings.xml" ||
+            Regex("xl/worksheets/sheet\\d+\\.xml").matches(name)
 
     fun detectDelimiter(text: String): Char {
         val firstLine = text.lineSequence().firstOrNull().orEmpty()
@@ -96,18 +102,22 @@ internal object SheetParser {
         }
     }
 
-    private fun parseXlsx(entries: Map<String, ByteArray>, keepFormulas: Boolean): List<SheetTable> {
+    private fun parseXlsxDetailed(entries: Map<String, ByteArray>, keepFormulas: Boolean): Pair<List<SheetTable>, Boolean> {
         val sharedStrings = entries["xl/sharedStrings.xml"]?.let(::parseSharedStrings) ?: emptyList()
         val sheetNames = entries["xl/workbook.xml"]?.let(::parseWorkbookSheetNames) ?: emptyList()
+        val cellXfs = entries["xl/styles.xml"]?.let(XlsxStyles::parseStylesXml) ?: emptyList()
         val sheetPaths = entries.keys
             .filter { it.startsWith("xl/worksheets/sheet") && it.endsWith(".xml") }
             .sortedWith(compareBy({ it.removePrefix("xl/worksheets/sheet").removeSuffix(".xml").toIntOrNull() ?: Int.MAX_VALUE }, { it }))
 
-        return sheetPaths.mapIndexed { index, path ->
+        var allLossless = true
+        val sheets = sheetPaths.mapIndexed { index, path ->
             val name = sheetNames.getOrNull(index) ?: "Sheet ${index + 1}"
-            val rows = parseXlsxWorksheet(entries[path]!!, sharedStrings, keepFormulas)
-            SheetTable(name, rows)
+            val (table, wsLossless) = parseXlsxWorksheet(name, entries[path]!!, sharedStrings, cellXfs, keepFormulas)
+            if (!wsLossless) allLossless = false
+            table
         }
+        return sheets to allLossless
     }
 
     private fun parseSharedStrings(xmlBytes: ByteArray): List<String> {
@@ -156,11 +166,28 @@ internal object SheetParser {
         return names
     }
 
-    private fun parseXlsxWorksheet(xmlBytes: ByteArray, sharedStrings: List<String>, keepFormulas: Boolean): List<List<String>> {
+    private fun parseXlsxWorksheet(
+        sheetName: String,
+        xmlBytes: ByteArray,
+        sharedStrings: List<String>,
+        cellXfs: List<CellStyle>,
+        keepFormulas: Boolean,
+    ): Pair<SheetTable, Boolean> {
         val rows = mutableListOf<List<String>>()
+        val styles = mutableMapOf<CellRef, CellStyle>()
+        val colWidths = mutableMapOf<Int, Float>()
+        val hiddenRows = mutableSetOf<Int>()
+        val merged = mutableListOf<CellRange>()
+        val tables = mutableListOf<TableStyleRange>()
+        var frozenRows = 0
+        var frozenCols = 0
+        var lossless = true
+
         parseXml(xmlBytes, object : DefaultHandler() {
             private var currentRow = mutableListOf<String>()
+            private var currentRowIdx = 0
             private var cellType: String? = null
+            private var cellStyleIdx: Int? = null
             private var cellColIndex = -1
             private var inValue = false
             private var inInlineT = false
@@ -170,9 +197,29 @@ internal object SheetParser {
 
             override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
                 when (qName.substringAfter(':')) {
-                    "row" -> currentRow = mutableListOf()
+                    "pane" -> {
+                        if (attributes.getValue("state") == "frozen") {
+                            frozenCols = attributes.getValue("xSplit")?.toDoubleOrNull()?.toInt() ?: 0
+                            frozenRows = attributes.getValue("ySplit")?.toDoubleOrNull()?.toInt() ?: 0
+                        }
+                    }
+                    "col" -> {
+                        val minC = (attributes.getValue("min")?.toIntOrNull() ?: 1) - 1
+                        val maxC = (attributes.getValue("max")?.toIntOrNull() ?: (minC + 1)) - 1
+                        val w = attributes.getValue("width")?.toFloatOrNull()
+                        if (w != null && attributes.getValue("customWidth") == "1") {
+                            for (c in minC..maxC) colWidths[c] = w * 7f
+                        }
+                    }
+                    "row" -> {
+                        currentRowIdx = attributes.getValue("r")?.toIntOrNull()?.minus(1) ?: rows.size
+                        while (rows.size < currentRowIdx) rows.add(emptyList())
+                        if (attributes.getValue("hidden") == "1") hiddenRows.add(currentRowIdx)
+                        currentRow = mutableListOf()
+                    }
                     "c" -> {
                         cellType = attributes.getValue("t")
+                        cellStyleIdx = attributes.getValue("s")?.toIntOrNull()
                         val ref = attributes.getValue("r")
                         cellColIndex = ref?.let(::columnIndexFromRef) ?: currentRow.size
                         textBuf.setLength(0)
@@ -181,6 +228,17 @@ internal object SheetParser {
                     "v" -> inValue = true
                     "f" -> inFormula = keepFormulas
                     "t" -> if (cellType == "inlineStr") inInlineT = true
+                    "autoFilter" -> {
+                        attributes.getValue("ref")?.let(::parseRange)?.let { r ->
+                            tables.add(TableStyleRange(r, styleIndex = 0))
+                        }
+                    }
+                    "mergeCell" -> {
+                        attributes.getValue("ref")?.let(::parseRange)?.let(merged::add)
+                    }
+                    "conditionalFormatting", "dataValidations", "drawing", "legacyDrawing", "sparklineGroups" -> {
+                        lossless = false
+                    }
                 }
             }
 
@@ -207,14 +265,30 @@ internal object SheetParser {
                         if (cellColIndex >= 0) {
                             while (currentRow.size < cellColIndex) currentRow.add("")
                             currentRow.add(value)
+                            cellStyleIdx?.let { idx ->
+                                cellXfs.getOrNull(idx)?.takeIf { it != CellStyle() }?.let { st ->
+                                    styles[CellRef(currentRowIdx, cellColIndex)] = st
+                                }
+                            }
                         }
                         cellType = null
+                        cellStyleIdx = null
                     }
                     "row" -> rows.add(currentRow.toList())
                 }
             }
         })
-        return rows
+        return SheetTable(
+            name = sheetName,
+            rows = rows,
+            styles = styles,
+            colWidths = colWidths,
+            frozenRows = frozenRows,
+            frozenCols = frozenCols,
+            tables = tables,
+            hiddenRows = hiddenRows,
+            merged = merged,
+        ) to lossless
     }
 
     private fun parseOds(xmlBytes: ByteArray): List<SheetTable> {

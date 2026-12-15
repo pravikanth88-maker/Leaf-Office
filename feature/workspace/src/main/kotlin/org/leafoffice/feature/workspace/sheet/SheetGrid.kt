@@ -175,6 +175,34 @@ internal fun SheetGrid(
     var lastHeaderEdgeCol by remember { mutableStateOf(-1) }
     var resizingCol by remember { mutableStateOf(-1) }
     var resizingWidthDp by remember { mutableFloatStateOf(0f) }
+    var filterTarget by remember { mutableStateOf<Pair<CellRange, Int>?>(null) }
+
+    val visibleRows = remember(rowCount, table.hiddenRows) {
+        if (table.hiddenRows.isEmpty()) null else (0 until rowCount).filter { it !in table.hiddenRows }
+    }
+    val visRowCount = visibleRows?.size ?: rowCount
+    fun actualRowAt(visIdx: Int): Int = visibleRows?.getOrNull(visIdx) ?: visIdx
+
+    val mergedAnchors = remember(table.merged) {
+        buildMap<CellRef, CellRange> {
+            table.merged.forEach { m ->
+                val n = m.normalized()
+                put(CellRef(n.top, n.left), n)
+            }
+        }
+    }
+    val mergedCovered = remember(table.merged) {
+        buildSet<CellRef> {
+            table.merged.forEach { m ->
+                val n = m.normalized()
+                for (r in n.top..n.bottom) {
+                    for (c in n.left..n.right) {
+                        if (r != n.top || c != n.left) add(CellRef(r, c))
+                    }
+                }
+            }
+        }
+    }
 
     val editorFocusRequester = remember { FocusRequester() }
     LaunchedEffect(session.editingInPlace) {
@@ -242,7 +270,7 @@ internal fun SheetGrid(
         val viewportW = constraints.maxWidth.toFloat()
         val viewportH = constraints.maxHeight.toFloat()
         val maxScrollX = max(0f, colOffsets.totalWidthPx - (viewportW - rowNumWidthPx))
-        val maxScrollY = max(0f, rowCount * rowHeightPx - (viewportH - colHeaderHeightPx))
+        val maxScrollY = max(0f, visRowCount * rowHeightPx - (viewportH - colHeaderHeightPx))
 
         LaunchedEffect(maxScrollX, maxScrollY) {
             if (scrollX.value > maxScrollX) scrollX.snapTo(maxScrollX)
@@ -262,8 +290,12 @@ internal fun SheetGrid(
 
         fun screenToGridRow(screenY: Float): Int {
             val contentY = screenY - colHeaderHeightPx
-            if (contentY < frozenHeightPx) return (contentY / rowHeightPx).toInt().coerceIn(0, rowCount - 1)
-            return ((contentY + scrollY.value) / rowHeightPx).toInt().coerceIn(0, rowCount - 1)
+            val visIdx = if (contentY < frozenHeightPx) {
+                (contentY / rowHeightPx).toInt().coerceIn(0, (visRowCount - 1).coerceAtLeast(0))
+            } else {
+                ((contentY + scrollY.value) / rowHeightPx).toInt().coerceIn(0, (visRowCount - 1).coerceAtLeast(0))
+            }
+            return actualRowAt(visIdx)
         }
 
         fun colScreenRight(col: Int): Float {
@@ -494,15 +526,24 @@ internal fun SheetGrid(
                                     val tapped = CellRef(r, c)
                                     if (session.editingInPlace && session.formulaText.startsWith("=")) {
                                         session.insertPointRef(a1(tapped))
-                                    } else if (downTime - lastTapTimeMs < viewConfig.doubleTapTimeoutMillis && lastTapCell == tapped) {
-                                        session.select(r, c)
-                                        session.startEditing()
-                                        lastTapTimeMs = 0L
-                                        lastTapCell = null
                                     } else {
-                                        session.select(r, c)
-                                        lastTapTimeMs = downTime
-                                        lastTapCell = tapped
+                                        val tableHdr = table.tables.firstOrNull { tbl ->
+                                            val n = tbl.range.normalized()
+                                            tbl.headerRow && r == n.top && c in n.left..n.right
+                                        }
+                                        val cellRight = colScreenRight(c)
+                                        if (tableHdr != null && downPos.x >= cellRight - 22f * dpToPx) {
+                                            filterTarget = tableHdr.range to c
+                                        } else if (downTime - lastTapTimeMs < viewConfig.doubleTapTimeoutMillis && lastTapCell == tapped) {
+                                            session.select(r, c)
+                                            session.startEditing()
+                                            lastTapTimeMs = 0L
+                                            lastTapCell = null
+                                        } else {
+                                            session.select(r, c)
+                                            lastTapTimeMs = downTime
+                                            lastTapCell = tapped
+                                        }
                                     }
                                 } else if (moved && !dragSelectMode) {
                                     val vel = velocityTracker.calculateVelocity()
@@ -555,7 +596,7 @@ internal fun SheetGrid(
             val normSel = session.selection.normalized()
 
             val firstVisRow = max(frozenRows, floor((sy + frozenHeightPx) / rowHeightPx).toInt())
-            val lastVisRow = min(rowCount - 1, ceil((sy + size.height - colHeaderHeightPx) / rowHeightPx).toInt())
+            val lastVisRow = min(visRowCount - 1, ceil((sy + size.height - colHeaderHeightPx) / rowHeightPx).toInt())
             val firstVisCol = max(frozenCols, colOffsets.colAtPx(sx + frozenWidthPx))
             val lastVisCol = min(colCount - 1, colOffsets.colAtPx(sx + size.width - rowNumWidthPx))
 
@@ -567,27 +608,40 @@ internal fun SheetGrid(
             ) {
                 if (rStart > rEnd || cStart > cEnd || clipRight <= clipLeft || clipBottom <= clipTop) return
                 clipRect(clipLeft, clipTop, clipRight, clipBottom) {
-                    for (r in rStart..rEnd) {
-                        val y = colHeaderHeightPx + r * rowHeightPx - offsetY
+                    for (visR in rStart..rEnd) {
+                        val r = actualRowAt(visR)
+                        val y = colHeaderHeightPx + visR * rowHeightPx - offsetY
                         val row = rows.getOrNull(r)
-                        val rowBg = if (r % 2 == 1) altBgColor else cellBgColor
+                        val rowBg = if (visR % 2 == 1) altBgColor else cellBgColor
                         for (c in cStart..cEnd) {
-                            val w = if (c == resizingCol) resizingWidthDp * dpToPx * zoomClamped else colOffsets.widthPx(c)
-                            val x = rowNumWidthPx + colOffsets.leftPx(c) - offsetX
-                            val style = table.styles[CellRef(r, c)]
-                            val bg = style?.fillColor?.let(::Color) ?: rowBg
-                            drawRect(bg, Offset(x, y), Size(w, rowHeightPx))
-                            if (normSel.contains(r, c)) {
-                                drawRect(selectionFillColor, Offset(x, y), Size(w, rowHeightPx))
+                            val cellRef = CellRef(r, c)
+                            if (cellRef in mergedCovered) continue
+                            val mergeSpan = mergedAnchors[cellRef]
+                            val w = if (mergeSpan != null) {
+                                (mergeSpan.left..mergeSpan.right).sumOf { mc ->
+                                    (if (mc == resizingCol) resizingWidthDp * dpToPx * zoomClamped else colOffsets.widthPx(mc)).toDouble()
+                                }.toFloat()
+                            } else if (c == resizingCol) {
+                                resizingWidthDp * dpToPx * zoomClamped
+                            } else {
+                                colOffsets.widthPx(c)
                             }
-                            drawRect(gridLineColor, Offset(x, y), Size(w, rowHeightPx), style = Stroke(width = 1f))
+                            val h = if (mergeSpan != null) mergeSpan.rowCount * rowHeightPx else rowHeightPx
+                            val x = rowNumWidthPx + colOffsets.leftPx(c) - offsetX
+                            val style = table.styles[cellRef]
+                            val bg = style?.fillColor?.let(::Color) ?: rowBg
+                            drawRect(bg, Offset(x, y), Size(w, h))
+                            if (normSel.contains(r, c)) {
+                                drawRect(selectionFillColor, Offset(x, y), Size(w, h))
+                            }
+                            drawRect(gridLineColor, Offset(x, y), Size(w, h), style = Stroke(width = 1f))
                             if (style?.border == true) {
-                                drawRect(defaultTextColor.copy(alpha = 0.75f), Offset(x, y), Size(w, rowHeightPx), style = Stroke(width = 2f))
+                                drawRect(defaultTextColor.copy(alpha = 0.75f), Offset(x, y), Size(w, h), style = Stroke(width = 2f))
                             }
 
                             val raw = row?.getOrNull(c).orEmpty()
                             if (raw.isNotEmpty()) {
-                                val display = session.displayValue(r, c)
+                                val display = XlsxStyles.formatDisplay(session.displayValue(r, c), style)
                                 val isNum = display.toDoubleOrNull() != null
                                 val align = style?.hAlign ?: HAlign.Auto
                                 val rightAlign = align == HAlign.Right || (align == HAlign.Auto && isNum)
@@ -603,7 +657,7 @@ internal fun SheetGrid(
                                         fontStyle = if (style?.italic == true) FontStyle.Italic else FontStyle.Normal,
                                         textDecoration = if (style?.underline == true) TextDecoration.Underline else TextDecoration.None,
                                     ),
-                                    maxLines = 1,
+                                    maxLines = if (style?.wrap == true) 3 else 1,
                                     overflow = TextOverflow.Ellipsis,
                                     constraints = Constraints(maxWidth = max(4, (w - 14f * dpToPx).roundToInt())),
                                 ).also { textCache.put(cacheKey, it) }
@@ -614,8 +668,20 @@ internal fun SheetGrid(
                                     rightAlign -> x + w - pad - layout.size.width
                                     else -> x + pad
                                 }
-                                val ty = y + (rowHeightPx - layout.size.height) / 2f
+                                val ty = y + (h - layout.size.height) / 2f
                                 drawText(layout, topLeft = Offset(tx, ty))
+                            }
+                            val isTableHdr = table.tables.any { tbl ->
+                                val n = tbl.range.normalized()
+                                tbl.headerRow && r == n.top && c in n.left..n.right
+                            }
+                            if (isTableHdr) {
+                                val arrowLayout = textCache.get("FLT|$headerFontSp") ?: textMeasurer.measure(
+                                    "▼",
+                                    style = TextStyle(color = Color.White.copy(alpha = 0.85f), fontSize = (9f * zoomClamped).sp),
+                                    maxLines = 1,
+                                ).also { textCache.put("FLT|$headerFontSp", it) }
+                                drawText(arrowLayout, topLeft = Offset(x + w - arrowLayout.size.width - 4f * dpToPx, y + (h - arrowLayout.size.height) / 2f))
                             }
                         }
                     }
@@ -692,8 +758,9 @@ internal fun SheetGrid(
             fun DrawScope.drawRowHeaders(rStart: Int, rEnd: Int, offY: Float, cTop: Float, cBottom: Float) {
                 if (rStart > rEnd || cBottom <= cTop) return
                 clipRect(0f, cTop, rowNumWidthPx, cBottom) {
-                    for (r in rStart..rEnd) {
-                        val y = colHeaderHeightPx + r * rowHeightPx - offY
+                    for (visR in rStart..rEnd) {
+                        val r = actualRowAt(visR)
+                        val y = colHeaderHeightPx + visR * rowHeightPx - offY
                         val selected = r in normSel.top..normSel.bottom
                         drawRect(if (selected) headerHighlightColor else headerBgColor, Offset(0f, y), Size(rowNumWidthPx, rowHeightPx))
                         drawRect(gridLineColor, Offset(0f, y), Size(rowNumWidthPx, rowHeightPx), style = Stroke(width = 1f))
@@ -801,10 +868,20 @@ internal fun SheetGrid(
                 DropdownMenuItem(text = { Text("Delete row") }, onClick = { contextMenuAnchor = null; session.deleteSelectedRow() })
                 DropdownMenuItem(text = { Text("Delete column") }, onClick = { contextMenuAnchor = null; session.deleteSelectedCol() })
                 DropdownMenuItem(text = { Text("Clear contents") }, onClick = { contextMenuAnchor = null; session.clearSelection() })
+                DropdownMenuItem(text = { Text("Format cells…") }, onClick = { contextMenuAnchor = null; session.formatPanelOpen = true })
                 HorizontalDivider()
                 DropdownMenuItem(text = { Text("Sort A → Z") }, onClick = { contextMenuAnchor = null; session.sortColumn(true) })
                 DropdownMenuItem(text = { Text("Sort Z → A") }, onClick = { contextMenuAnchor = null; session.sortColumn(false) })
             }
+        }
+
+        filterTarget?.let { (tRange, col) ->
+            TableFilterDialog(
+                session = session,
+                tableRange = tRange,
+                col = col,
+                onDismiss = { filterTarget = null },
+            )
         }
     }
 }

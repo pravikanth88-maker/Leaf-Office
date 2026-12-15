@@ -42,6 +42,7 @@ internal object SheetWriter {
             val sheetOverrides = safeSheets.indices.joinToString("") { i ->
                 """<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"""
             }
+            val builtStyles = XlsxStyles.buildStylesXml(safeSheets)
             put(
                 "[Content_Types].xml",
                 """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -49,6 +50,7 @@ internal object SheetWriter {
                 |<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
                 |<Default Extension="xml" ContentType="application/xml"/>
                 |<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+                |<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
                 |$sheetOverrides
                 |</Types>""".trimMargin(),
             )
@@ -80,49 +82,95 @@ internal object SheetWriter {
             val relTags = safeSheets.indices.joinToString("") { i ->
                 """<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>"""
             }
+            val styleRelId = "rId${safeSheets.size + 1}"
             put(
                 "xl/_rels/workbook.xml.rels",
                 """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
                 |<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                |$relTags
+                |$relTags<Relationship Id="$styleRelId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
                 |</Relationships>""".trimMargin(),
             )
+            put("xl/styles.xml", builtStyles.xml)
             safeSheets.forEachIndexed { index, sheet ->
-                put("xl/worksheets/sheet${index + 1}.xml", buildWorksheetXml(sheet))
+                put("xl/worksheets/sheet${index + 1}.xml", buildWorksheetXml(sheet, builtStyles.indexOf))
             }
         }
         return baos.toByteArray()
     }
 
-    private fun buildWorksheetXml(sheet: SheetTable): String {
+    private fun buildWorksheetXml(sheet: SheetTable, styleIndices: Map<CellStyle, Int>): String {
         val sb = StringBuilder()
         sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
-        sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
-        sheet.rows.forEachIndexed { rIdx, row ->
+        sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+        if (sheet.frozenRows > 0 || sheet.frozenCols > 0) {
+            val topLeft = "${columnLabel(sheet.frozenCols)}${sheet.frozenRows + 1}"
+            sb.append("""<sheetViews><sheetView workbookViewId="0"><pane """)
+            if (sheet.frozenCols > 0) sb.append("""xSplit="${sheet.frozenCols}" """)
+            if (sheet.frozenRows > 0) sb.append("""ySplit="${sheet.frozenRows}" """)
+            sb.append("""topLeftCell="$topLeft" activePane="bottomRight" state="frozen"/></sheetView></sheetViews>""")
+        }
+        if (sheet.colWidths.isNotEmpty()) {
+            sb.append("<cols>")
+            sheet.colWidths.toSortedMap().forEach { (col, widthDp) ->
+                val cNum = col + 1
+                val charWidth = String.format(java.util.Locale.ROOT, "%.2f", widthDp / 7.0)
+                sb.append("""<col min="$cNum" max="$cNum" width="$charWidth" customWidth="1"/>""")
+            }
+            sb.append("</cols>")
+        }
+        sb.append("<sheetData>")
+        val maxRow = maxOf(
+            sheet.rows.size,
+            (sheet.styles.keys.maxOfOrNull { it.row } ?: -1) + 1,
+            (sheet.hiddenRows.maxOrNull() ?: -1) + 1,
+        )
+        for (rIdx in 0 until maxRow) {
             val rNum = rIdx + 1
-            sb.append("""<row r="$rNum">""")
-            row.forEachIndexed { cIdx, value ->
-                if (value.isNotEmpty()) {
+            val row = sheet.rows.getOrNull(rIdx).orEmpty()
+            val hiddenAttr = if (rIdx in sheet.hiddenRows) """ hidden="1"""" else ""
+            sb.append("""<row r="$rNum"$hiddenAttr>""")
+            val maxCol = maxOf(
+                row.size,
+                (sheet.styles.keys.filter { it.row == rIdx }.maxOfOrNull { it.col } ?: -1) + 1,
+            )
+            for (cIdx in 0 until maxCol) {
+                val value = row.getOrNull(cIdx).orEmpty()
+                val style = sheet.styles[CellRef(rIdx, cIdx)]
+                val sIdx = if (style != null) styleIndices[style] ?: 0 else 0
+                if (value.isNotEmpty() || sIdx != 0) {
                     val ref = "${columnLabel(cIdx)}$rNum"
+                    val sAttr = if (sIdx != 0) """ s="$sIdx"""" else ""
                     if (value.length > 1 && value.startsWith("=")) {
-                        // A real formula, with the value we computed cached for readers that don't recalculate.
                         val cached = runCatching { FormulaEngine.evaluate(value, sheet.rows) }.getOrDefault("")
                         val f = escapeXml(value.substring(1))
                         if (isPlainNumber(cached)) {
-                            sb.append("""<c r="$ref"><f>$f</f><v>$cached</v></c>""")
+                            sb.append("""<c r="$ref"$sAttr><f>$f</f><v>$cached</v></c>""")
                         } else {
-                            sb.append("""<c r="$ref" t="str"><f>$f</f><v>${escapeXml(cached)}</v></c>""")
+                            sb.append("""<c r="$ref"$sAttr t="str"><f>$f</f><v>${escapeXml(cached)}</v></c>""")
                         }
                     } else if (isPlainNumber(value)) {
-                        sb.append("""<c r="$ref"><v>$value</v></c>""")
+                        sb.append("""<c r="$ref"$sAttr><v>$value</v></c>""")
+                    } else if (value.isNotEmpty()) {
+                        sb.append("""<c r="$ref"$sAttr t="inlineStr"><is><t>${escapeXml(value)}</t></is></c>""")
                     } else {
-                        sb.append("""<c r="$ref" t="inlineStr"><is><t>${escapeXml(value)}</t></is></c>""")
+                        sb.append("""<c r="$ref"$sAttr/>""")
                     }
                 }
             }
             sb.append("</row>")
         }
-        sb.append("</sheetData></worksheet>")
+        sb.append("</sheetData>")
+        sheet.tables.firstOrNull()?.let { tbl ->
+            sb.append("""<autoFilter ref="${tbl.range.toA1()}"/>""")
+        }
+        if (sheet.merged.isNotEmpty()) {
+            sb.append("""<mergeCells count="${sheet.merged.size}">""")
+            sheet.merged.forEach { m ->
+                sb.append("""<mergeCell ref="${m.toA1()}"/>""")
+            }
+            sb.append("</mergeCells>")
+        }
+        sb.append("</worksheet>")
         return sb.toString()
     }
 

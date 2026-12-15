@@ -47,6 +47,7 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
     var selection by mutableStateOf(CellRange(0, 0, 0, 0))
     var active by mutableStateOf(CellRef(0, 0))
     var editingInPlace by mutableStateOf(false)
+    var formatPanelOpen by mutableStateOf(false)
     var extraCols by mutableIntStateOf(0)
     var evaluatedCache by mutableStateOf<Map<CellRef, String>>(emptyMap())
         private set
@@ -388,6 +389,93 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
             val table = all.getOrNull(selectedSheet) ?: return@mutate all
             val nextWidths = table.colWidths.toMutableMap().apply { put(col, clamped) }
             all.toMutableList().apply { set(selectedSheet, table.copy(colWidths = nextWidths)) }
+        }
+    }
+
+    val activeCellStyle: CellStyle get() = sheet.styles[active] ?: CellStyle()
+
+    fun updateSelectionStyle(transform: (CellStyle) -> CellStyle) {
+        val norm = selection.normalized()
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            val next = table.styles.toMutableMap()
+            for (r in norm.top..norm.bottom) {
+                for (c in norm.left..norm.right) {
+                    val ref = CellRef(r, c)
+                    val updated = transform(next[ref] ?: CellStyle())
+                    if (updated == CellStyle()) next.remove(ref) else next[ref] = updated
+                }
+            }
+            all.toMutableList().apply { set(selectedSheet, table.copy(styles = next)) }
+        }
+    }
+
+    fun toggleBold() = updateSelectionStyle { it.copy(bold = !activeCellStyle.bold) }
+    fun toggleItalic() = updateSelectionStyle { it.copy(italic = !activeCellStyle.italic) }
+    fun toggleUnderline() = updateSelectionStyle { it.copy(underline = !activeCellStyle.underline) }
+    fun setAlignment(align: HAlign) = updateSelectionStyle { it.copy(hAlign = align) }
+    fun toggleWrap() = updateSelectionStyle { it.copy(wrap = !activeCellStyle.wrap) }
+    fun toggleBorders() = updateSelectionStyle { it.copy(border = !activeCellStyle.border) }
+    fun setTextColor(argb: Long?) = updateSelectionStyle { it.copy(textColor = argb) }
+    fun setFillColor(argb: Long?) = updateSelectionStyle { it.copy(fillColor = argb) }
+    fun setNumFmt(fmt: NumFmt) = updateSelectionStyle { it.copy(numFmt = fmt) }
+    fun adjustDecimals(delta: Int) = updateSelectionStyle {
+        val cur = it.decimals ?: 2
+        it.copy(decimals = (cur + delta).coerceIn(0, 6))
+    }
+
+    fun formatAsTable(styleIndex: Int, totalRow: Boolean = false) {
+        val norm = selection.normalized()
+        val preset = tableStylePresets[styleIndex.coerceIn(0, tableStylePresets.lastIndex)]
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            val nextStyles = table.styles.toMutableMap()
+            for (c in norm.left..norm.right) {
+                val hRef = CellRef(norm.top, c)
+                nextStyles[hRef] = (nextStyles[hRef] ?: CellStyle()).copy(
+                    bold = true,
+                    fillColor = preset.headerFill,
+                    textColor = preset.headerText,
+                    border = true,
+                )
+                for (r in (norm.top + 1)..norm.bottom) {
+                    val ref = CellRef(r, c)
+                    val band = (r - norm.top) % 2 == 1
+                    nextStyles[ref] = (nextStyles[ref] ?: CellStyle()).copy(
+                        fillColor = if (band) preset.bandFill else null,
+                        border = true,
+                    )
+                }
+            }
+            val tbl = TableStyleRange(norm, styleIndex = styleIndex, headerRow = true, totalRow = totalRow)
+            val nextTables = table.tables.filterNot { it.range == norm } + tbl
+            all.toMutableList().apply { set(selectedSheet, table.copy(styles = nextStyles, tables = nextTables)) }
+        }
+        if (totalRow) {
+            addTotalsRow()
+        }
+    }
+
+    fun applyColumnFilter(tableRange: CellRange, col: Int, allowedValues: Set<String>?, predicate: ((Double) -> Boolean)? = null) {
+        val norm = tableRange.normalized()
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            val hidden = table.hiddenRows.toMutableSet()
+            val lastDataRow = if (table.tables.any { it.range == norm && it.totalRow }) norm.bottom - 1 else norm.bottom
+            for (r in (norm.top + 1)..lastDataRow) {
+                val valStr = displayValue(r, col)
+                val matchSet = allowedValues == null || valStr in allowedValues
+                val matchNum = predicate == null || (valStr.toDoubleOrNull()?.let(predicate) == true)
+                if (matchSet && matchNum) hidden.remove(r) else hidden.add(r)
+            }
+            all.toMutableList().apply { set(selectedSheet, table.copy(hiddenRows = hidden)) }
+        }
+    }
+
+    fun clearAllFilters() {
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            all.toMutableList().apply { set(selectedSheet, table.copy(hiddenRows = emptySet())) }
         }
     }
 

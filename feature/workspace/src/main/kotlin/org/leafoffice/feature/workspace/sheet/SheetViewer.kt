@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -355,6 +356,25 @@ internal fun SheetViewer(
                         session = session,
                         onDismiss = { statsSheetOpen = false },
                     )
+                }
+                if (session.formatPanelOpen) {
+                    if (isPhone) {
+                        @OptIn(ExperimentalMaterial3Api::class)
+                        ModalBottomSheet(onDismissRequest = { session.formatPanelOpen = false }) {
+                            FormatCellsPanel(session = session, onDismiss = { session.formatPanelOpen = false })
+                        }
+                    } else {
+                        Surface(
+                            tonalElevation = 4.dp,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .width(320.dp)
+                                .fillMaxHeight(),
+                        ) {
+                            FormatCellsPanel(session = session, onDismiss = { session.formatPanelOpen = false })
+                        }
+                    }
                 }
             }
         }

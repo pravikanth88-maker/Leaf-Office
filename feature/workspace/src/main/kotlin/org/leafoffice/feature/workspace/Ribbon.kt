@@ -37,7 +37,11 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FormatBold
+import androidx.compose.material.icons.outlined.FormatItalic
+import androidx.compose.material.icons.outlined.FormatPaint
 import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.GridView
@@ -108,6 +112,10 @@ internal enum class Cmd(val spec: CmdSpec) {
     Paste(CmdSpec("Paste", "Paste", Icons.Outlined.ContentPaste)),
     ClearCells(CmdSpec("Clear", "Clear contents", Icons.Outlined.ClearAll)),
     FreezePanes(CmdSpec("Freeze", "Freeze panes", Icons.Outlined.Lock)),
+    Bold(CmdSpec("Bold", "Bold", Icons.Outlined.FormatBold)),
+    Italic(CmdSpec("Italic", "Italic", Icons.Outlined.FormatItalic)),
+    FormatCells(CmdSpec("Format", "Format cells", Icons.Outlined.FormatPaint)),
+    FormatTable(CmdSpec("Table", "Format as table", Icons.Outlined.TableChart)),
     ZoomIn(CmdSpec("Zoom in", "Zoom in", Icons.Outlined.ZoomIn)),
     ZoomOut(CmdSpec("Zoom out", "Zoom out", Icons.Outlined.ZoomOut)),
     Search(CmdSpec("Search", "Search", Icons.Outlined.Search)),
@@ -160,6 +168,7 @@ internal fun ribbonFor(doc: DocumentRef, readerScroll: Boolean = false): List<Ri
                     listOf(
                         history,
                         group("Clipboard", Cmd.Cut, Cmd.Copy, Cmd.Paste, Cmd.ClearCells),
+                        group("Format", Cmd.Bold, Cmd.Italic, Cmd.FormatCells, Cmd.FormatTable),
                         group("Sort", Cmd.SortAsc, Cmd.SortDesc),
                         group("File", Cmd.Save),
                     ),

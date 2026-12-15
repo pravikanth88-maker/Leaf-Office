@@ -74,6 +74,7 @@ data class CellStyle(
     val wrap: Boolean = false,
     val border: Boolean = false,
     val numFmt: NumFmt = NumFmt.General,
+    val decimals: Int? = null,
 )
 
 data class TableStyleRange(
@@ -103,6 +104,8 @@ data class SheetTable(
     val frozenCols: Int = 0,
     val tables: List<TableStyleRange> = emptyList(),
     val charts: List<ChartSpec> = emptyList(),
+    val hiddenRows: Set<Int> = emptySet(),
+    val merged: List<CellRange> = emptyList(),
 ) {
     val columnCount: Int = rows.maxOfOrNull { it.size } ?: 0
 }

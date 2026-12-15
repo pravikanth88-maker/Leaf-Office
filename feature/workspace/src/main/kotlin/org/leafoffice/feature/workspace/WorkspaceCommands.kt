@@ -93,6 +93,10 @@ internal class WorkspaceCommander(
             Cmd.Paste -> sheet?.pasteFromClipboard(context)
             Cmd.ClearCells -> sheet?.clearSelection()
             Cmd.FreezePanes -> sheet?.toggleFreezeAtSelection()
+            Cmd.Bold -> sheet?.toggleBold()
+            Cmd.Italic -> sheet?.toggleItalic()
+            Cmd.FormatCells -> sheet?.let { it.formatPanelOpen = !it.formatPanelOpen }
+            Cmd.FormatTable -> sheet?.formatAsTable(0)
             Cmd.ZoomIn -> ui.setZoom(id, ui.zoomOf(id) * ZOOM_STEP)
             Cmd.ZoomOut -> ui.setZoom(id, ui.zoomOf(id) / ZOOM_STEP)
             Cmd.Search -> pdf?.let {
@@ -132,7 +136,8 @@ internal class WorkspaceCommander(
             Cmd.EditToggle -> loaded && (editor as? TextSession)?.canEdit != false
             Cmd.Save, Cmd.SaveCopy, Cmd.ExportPdf, Cmd.ExportText, Cmd.ExportCsv -> loaded
             Cmd.AddRow, Cmd.AddColumn, Cmd.AddSheet, Cmd.SortAsc, Cmd.SortDesc,
-            Cmd.Cut, Cmd.Copy, Cmd.Paste, Cmd.ClearCells, Cmd.FreezePanes -> loaded
+            Cmd.Cut, Cmd.Copy, Cmd.Paste, Cmd.ClearCells, Cmd.FreezePanes,
+            Cmd.Bold, Cmd.Italic, Cmd.FormatCells, Cmd.FormatTable -> loaded
             Cmd.UndoMarkup -> pdf?.canUndoAnnotation == true
             Cmd.SaveMarkup -> pdf?.canUndoAnnotation == true && !pdf.exporting
             else -> true
