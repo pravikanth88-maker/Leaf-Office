@@ -124,6 +124,8 @@ internal class WorkspaceCommander(
             Cmd.BookMode -> ui.readerScroll.remove(id)
             Cmd.Capture -> ui.captureRequestWindowId = id
             Cmd.ExportPages -> pdf?.let { it.exportPagesOpen = true }
+            Cmd.ExtractTables -> pdf?.let { it.extractTablesOpen = true }
+            Cmd.ExtractPictures -> pdf?.let { it.extractPicturesOpen = true }
         }
     }
 

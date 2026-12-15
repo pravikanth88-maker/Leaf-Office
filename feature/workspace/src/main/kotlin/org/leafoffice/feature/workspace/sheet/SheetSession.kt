@@ -91,6 +91,7 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
             }
         }
         val (parsed, safeToOverwrite, delim) = result.getOrElse { e ->
+            android.util.Log.w("LeafSheet", "Couldn't read a spreadsheet", e)
             load = Load.Error(if (e is FileTooLargeException) e.message.orEmpty() else "This spreadsheet can't be read. It may be damaged.")
             return
         } ?: run {

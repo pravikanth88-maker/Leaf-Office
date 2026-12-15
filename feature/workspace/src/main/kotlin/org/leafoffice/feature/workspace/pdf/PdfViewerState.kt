@@ -51,6 +51,10 @@ internal class PdfViewerState {
 
     /** The "Export pages as PNG" dialog is showing. */
     var exportPagesOpen by mutableStateOf(false)
+
+    /** The "Extract tables" and "Extract pictures" dialogs. */
+    var extractTablesOpen by mutableStateOf(false)
+    var extractPicturesOpen by mutableStateOf(false)
     var searchOpen by mutableStateOf(false)
     var activeTool by mutableStateOf(PdfTool.None)
     val strokes = mutableStateListOf<PdfStroke>()

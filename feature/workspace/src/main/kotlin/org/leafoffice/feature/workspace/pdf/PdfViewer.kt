@@ -135,13 +135,13 @@ internal fun PdfViewer(window: DocWindow, ui: WorkspaceUi, modifier: Modifier = 
         when (val load = session.load) {
             PdfSession.Load.Opening -> CircularProgressIndicator()
             is PdfSession.Load.Failed -> PdfProblem(load.reason)
-            is PdfSession.Load.Ready -> PdfPages(load.doc, session, window.id, ui, window.doc.name)
+            is PdfSession.Load.Ready -> PdfPages(load.doc, session, window.id, ui, window.doc.name, window.doc.uri)
         }
     }
 }
 
 @Composable
-private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: WorkspaceUi, fileName: String) {
+private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: WorkspaceUi, fileName: String, uri: String) {
     val viewer = remember(id) { ui.pdfViewer(id) }
     val scope = rememberCoroutineScope()
     val night = ui.nightPages
@@ -155,6 +155,27 @@ private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: Worksp
             currentPage = viewer.currentPage,
             onDone = { ui.notice = it },
             onDismiss = { viewer.exportPagesOpen = false },
+        )
+    }
+    if (viewer.extractTablesOpen) {
+        PdfTableExtractDialog(
+            uri = uri,
+            baseName = fileName.substringBeforeLast('.').ifBlank { "PDF" },
+            pageCount = doc.pageCount,
+            currentPage = viewer.currentPage,
+            onOpen = ui.openDocument,
+            onDone = { ui.notice = it },
+            onDismiss = { viewer.extractTablesOpen = false },
+        )
+    }
+    if (viewer.extractPicturesOpen) {
+        PdfPictureExtractDialog(
+            uri = uri,
+            baseName = fileName.substringBeforeLast('.').ifBlank { "PDF" },
+            pageCount = doc.pageCount,
+            currentPage = viewer.currentPage,
+            onDone = { ui.notice = it },
+            onDismiss = { viewer.extractPicturesOpen = false },
         )
     }
     // Back closes an open panel before it minimizes the window.

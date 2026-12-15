@@ -134,6 +134,9 @@ internal class WorkspaceUi {
         zoom[id] = z
     }
 
+    /** Opens a document in a new tab (for files the workspace creates, like extracted tables). */
+    var openDocument: (org.leafoffice.core.model.DocumentRef) -> Unit = {}
+
     fun pdfViewer(id: Long): PdfViewerState = pdfViewers.getOrPut(id) { PdfViewerState() }
     fun pdfViewerOrNull(id: Long): PdfViewerState? = pdfViewers[id]
 
@@ -225,8 +228,10 @@ fun WorkspaceLayer(
     onMinimize: () -> Unit,
     onToggleMaximize: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenDocument: (org.leafoffice.core.model.DocumentRef) -> Unit = {},
 ) {
     val ui = remember { WorkspaceUi() }
+    ui.openDocument = onOpenDocument
     val presence = remember { Animatable(if (state.visible) 1f else 0f) }
     val wobble = remember { Animatable(0f) }
     val motion = LocalMotionSettings.current

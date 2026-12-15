@@ -127,14 +127,9 @@ internal object XlsxStyles {
         val xfs = mutableListOf<CellStyle>()
         val customFmts = mutableMapOf<Int, String>()
 
-        val factory = SAXParserFactory.newInstance().apply {
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            setFeature("http://xml.org/sax/features/external-general-entities", false)
-            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-        }
-
-        factory.newSAXParser().parse(
-            ByteArrayInputStream(bytes),
+        // Shared parser setup: works on Android, refuses DOCTYPEs.
+        parseUntrustedXml(
+            bytes,
             object : DefaultHandler() {
                 var section = ""
                 var curFont: FontInfo? = null

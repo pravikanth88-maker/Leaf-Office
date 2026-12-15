@@ -97,6 +97,7 @@ fun LeafApp(incomingUris: List<Uri>, onIncomingHandled: () -> Unit) {
                 workspace.minimize()
             },
             onToggleMaximize = workspace::toggleMaximize,
+            onOpenDocument = workspace::open,
         )
     }
 

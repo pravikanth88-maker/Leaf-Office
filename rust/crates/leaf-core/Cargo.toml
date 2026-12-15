@@ -10,4 +10,6 @@ name = "leaf_core"
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
+lopdf = { version = "0.48.0", default-features = false }
+png = "0.18.1"
 uniffi = { workspace = true }

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Highlight
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PostAdd
@@ -134,6 +135,8 @@ internal enum class Cmd(val spec: CmdSpec) {
     BookMode(CmdSpec("Book view", "Turn pages like a book", Icons.AutoMirrored.Outlined.MenuBook)),
     Capture(CmdSpec("Capture", "Capture & draw", Icons.Outlined.CropFree)),
     ExportPages(CmdSpec("Images", "Export pages as PNG…", Icons.Outlined.Image)),
+    ExtractTables(CmdSpec("Tables", "Extract tables to Excel…", Icons.Outlined.TableChart)),
+    ExtractPictures(CmdSpec("Pictures", "Extract pictures…", Icons.Outlined.PhotoLibrary)),
 }
 
 @Immutable
@@ -226,7 +229,10 @@ internal fun ribbonFor(doc: DocumentRef, readerScroll: Boolean = false): List<Ri
                     if (doc.readingMode) listOf(group("Display", Cmd.NightMode, Cmd.BookMode), zoom, group("Capture", Cmd.Capture))
                     else listOf(group("Display", Cmd.NightMode), zoom, group("Capture", Cmd.Capture)),
                 ),
-                RibbonTab("Export", listOf(group("Pages", Cmd.ExportPages), group("Keep", Cmd.SaveMarkup))),
+                RibbonTab(
+                    "Export",
+                    listOf(group("Pages", Cmd.ExportPages), group("Extract", Cmd.ExtractTables, Cmd.ExtractPictures), group("Keep", Cmd.SaveMarkup)),
+                ),
             )
         }
 

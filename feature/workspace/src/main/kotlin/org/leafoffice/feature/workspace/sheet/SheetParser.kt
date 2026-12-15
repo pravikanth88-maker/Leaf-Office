@@ -518,17 +518,38 @@ internal object SheetParser {
 }
 
 /** SAX parsing of XML from user files, with external entities switched off. */
+/**
+ * Parses XML from a file the user opened. Office XML never has a DOCTYPE, so one is refused
+ * outright: that blocks entity-expansion attacks on every parser, including Android's, which
+ * doesn't support the "disallow-doctype-decl" feature (setting it throws there).
+ */
 internal fun parseUntrustedXml(bytes: ByteArray, handler: DefaultHandler) {
+    if (containsDoctype(bytes)) throw org.xml.sax.SAXException("XML with a DOCTYPE is not accepted")
     val factory = SAXParserFactory.newInstance().apply { isNamespaceAware = false }
-    for (feature in listOf(
-        "http://xml.org/sax/features/external-general-entities",
-        "http://xml.org/sax/features/external-parameter-entities",
+    for ((feature, value) in listOf(
+        "http://apache.org/xml/features/disallow-doctype-decl" to true,
+        "http://xml.org/sax/features/external-general-entities" to false,
+        "http://xml.org/sax/features/external-parameter-entities" to false,
     )) {
         try {
-            factory.setFeature(feature, false)
+            factory.setFeature(feature, value)
         } catch (_: Exception) {
-            // Parser without this feature: it has no external entity support to switch off.
+            // Parser without this feature (Android): the DOCTYPE check above covers it.
         }
     }
     factory.newSAXParser().parse(ByteArrayInputStream(bytes), handler)
+}
+
+private val DOCTYPE = "<!DOCTYPE".toByteArray(Charsets.US_ASCII)
+
+/** True when [bytes] contain "<!DOCTYPE" in any letter case (UTF-8 or ASCII). */
+internal fun containsDoctype(bytes: ByteArray): Boolean {
+    outer@ for (i in 0..bytes.size - DOCTYPE.size) {
+        for (k in DOCTYPE.indices) {
+            val b = bytes[i + k].toInt().toChar().let { if (k >= 2) it.uppercaseChar() else it }
+            if (b != DOCTYPE[k].toInt().toChar()) continue@outer
+        }
+        return true
+    }
+    return false
 }

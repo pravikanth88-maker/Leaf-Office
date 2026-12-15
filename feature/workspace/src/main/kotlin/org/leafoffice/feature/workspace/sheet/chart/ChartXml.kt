@@ -184,11 +184,7 @@ internal object ChartXml {
     }
 
     private fun parseXml(bytes: ByteArray, handler: DefaultHandler) {
-        SAXParserFactory.newInstance().apply {
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            setFeature("http://xml.org/sax/features/external-general-entities", false)
-            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-        }.newSAXParser().parse(ByteArrayInputStream(bytes), handler)
+        org.leafoffice.feature.workspace.sheet.parseUntrustedXml(bytes, handler)
     }
 
     private fun esc(s: String): String = s

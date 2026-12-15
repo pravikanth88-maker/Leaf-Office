@@ -294,9 +294,14 @@ object MiniPreviewExtractor {
     }
 
     private fun parseUntrustedXml(xmlBytes: ByteArray, handler: DefaultHandler) {
+        // Office XML has no DOCTYPE; refusing one blocks entity expansion on parsers (Android's)
+        // that can't switch DOCTYPEs off.
+        if (String(xmlBytes, Charsets.ISO_8859_1).contains("<!DOCTYPE", ignoreCase = true)) {
+            throw org.xml.sax.SAXException("XML with a DOCTYPE is not accepted")
+        }
         val factory = SAXParserFactory.newInstance().apply {
             isNamespaceAware = true
-            setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+            try { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) } catch (_: Exception) {}
             try { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) } catch (_: Exception) {}
             try { setFeature("http://xml.org/sax/features/external-general-entities", false) } catch (_: Exception) {}
             try { setFeature("http://xml.org/sax/features/external-parameter-entities", false) } catch (_: Exception) {}

@@ -4,8 +4,10 @@
 //! own crates and are re-exposed here as plain records, enums and functions via UniFFI.
 
 mod detect;
+mod pdf;
 
 pub use detect::{DetectedFormat, DocumentKind, detect_format};
+pub use pdf::{ImageFormat, PageImages, PageText, PdfDoc, PdfError, PdfImage, TextRun};
 
 uniffi::setup_scaffolding!();
 
