@@ -135,18 +135,28 @@ internal fun PdfViewer(window: DocWindow, ui: WorkspaceUi, modifier: Modifier = 
         when (val load = session.load) {
             PdfSession.Load.Opening -> CircularProgressIndicator()
             is PdfSession.Load.Failed -> PdfProblem(load.reason)
-            is PdfSession.Load.Ready -> PdfPages(load.doc, session, window.id, ui)
+            is PdfSession.Load.Ready -> PdfPages(load.doc, session, window.id, ui, window.doc.name)
         }
     }
 }
 
 @Composable
-private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: WorkspaceUi) {
+private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: WorkspaceUi, fileName: String) {
     val viewer = remember(id) { ui.pdfViewer(id) }
     val scope = rememberCoroutineScope()
     val night = ui.nightPages
 
     SearchRunner(doc, session, viewer)
+    if (viewer.exportPagesOpen) {
+        val base = fileName.substringBeforeLast('.').ifBlank { "Page" }
+        PdfImageExportDialog(
+            doc = doc,
+            baseName = base,
+            currentPage = viewer.currentPage,
+            onDone = { ui.notice = it },
+            onDismiss = { viewer.exportPagesOpen = false },
+        )
+    }
     // Back closes an open panel before it minimizes the window.
     BackHandler(enabled = viewer.searchOpen || viewer.thumbnailsOpen || viewer.activeTool != PdfTool.None) {
         when {

@@ -145,6 +145,9 @@ internal class WorkspaceUi {
     /** A close the user is being asked about, because it would throw away unsaved work. */
     var pendingClose by mutableStateOf<PendingClose?>(null)
 
+    /** A one-line message for the snackbar; set it and the workspace shows it once. */
+    var notice by mutableStateOf<String?>(null)
+
     var captureRequestWindowId by mutableStateOf<Long?>(null)
     var captureSession by mutableStateOf<CaptureSession?>(null)
 
@@ -211,6 +214,14 @@ fun WorkspaceLayer(
     val reducedMotion = rememberReducedMotion()
     val snackbar = remember { SnackbarHostState() }
     val currentState by rememberUpdatedState(state)
+
+    // Messages posted by viewers (exports finished, etc.).
+    LaunchedEffect(ui.notice) {
+        val msg = ui.notice ?: return@LaunchedEffect
+        ui.notice = null
+        snackbar.currentSnackbarData?.dismiss()
+        snackbar.showSnackbar(msg)
+    }
 
     LaunchedEffect(state.visible) {
         val target = if (state.visible) 1f else 0f

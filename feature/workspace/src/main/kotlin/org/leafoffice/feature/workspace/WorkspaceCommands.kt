@@ -123,6 +123,7 @@ internal class WorkspaceCommander(
             Cmd.NightMode -> data.setNightPages(!ui.nightPages)
             Cmd.BookMode -> ui.readerScroll.remove(id)
             Cmd.Capture -> ui.captureRequestWindowId = id
+            Cmd.ExportPages -> pdf?.let { it.exportPagesOpen = true }
         }
     }
 

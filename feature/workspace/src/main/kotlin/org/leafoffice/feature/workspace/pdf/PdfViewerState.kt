@@ -48,6 +48,9 @@ internal class PdfViewerState {
     var viewport by mutableStateOf(IntSize.Zero)
 
     var thumbnailsOpen by mutableStateOf(false)
+
+    /** The "Export pages as PNG" dialog is showing. */
+    var exportPagesOpen by mutableStateOf(false)
     var searchOpen by mutableStateOf(false)
     var activeTool by mutableStateOf(PdfTool.None)
     val strokes = mutableStateListOf<PdfStroke>()

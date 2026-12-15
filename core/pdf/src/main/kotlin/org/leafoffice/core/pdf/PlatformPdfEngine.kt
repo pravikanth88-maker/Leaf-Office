@@ -6,6 +6,8 @@ import android.os.Build
 import android.os.ext.SdkExtensions
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Rect
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -85,6 +87,20 @@ private class PlatformPdfDocument(
             }
         }
         bitmap
+    }
+
+    override suspend fun renderRegion(index: Int, scale: Float, srcRect: Rect, into: Bitmap) = withContext(thread) {
+        into.eraseColor(Color.WHITE)
+        val matrix = Matrix().apply {
+            setScale(scale, scale)
+            postTranslate(-srcRect.left.toFloat(), -srcRect.top.toFloat())
+        }
+        synchronized(lock) {
+            check(!closed) { "Document closed" }
+            renderer.openPage(index).use { page ->
+                page.render(into, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            }
+        }
     }
 
     override val canSearch: Boolean = platformTextAvailable()

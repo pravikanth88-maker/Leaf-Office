@@ -1,6 +1,7 @@
 package org.leafoffice.core.pdf
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import java.io.Closeable
 
 /**
@@ -25,6 +26,9 @@ interface PdfDocument : Closeable {
 
     /** Renders page [index] at [widthPx] wide, keeping its proportions, on a white background. */
     suspend fun render(index: Int, widthPx: Int): Bitmap
+
+    /** Renders a scaled region ([srcRect] in output pixel space) into [into] without allocating the full page. */
+    suspend fun renderRegion(index: Int, scale: Float, srcRect: Rect, into: Bitmap)
 
     /** False where this engine can't read text (the platform engine before Android 15). */
     val canSearch: Boolean
