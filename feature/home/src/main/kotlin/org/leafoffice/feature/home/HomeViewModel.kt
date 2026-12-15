@@ -36,7 +36,9 @@ import java.io.InputStream
 data class HomeUiState(
     val recents: List<DocumentRef> = emptyList(),
     val downloads: List<DocumentRef> = emptyList(),
+    val linkedFolders: List<String> = emptyList(),
     val downloadsLinked: Boolean = false,
+    val folderPickerHintShown: Boolean = false,
     val library: List<LibraryBook> = emptyList(),
     val collections: List<BookCollection> = emptyList(),
     val pendingLibraryBook: Pair<DocumentRef, String?>? = null,
@@ -56,7 +58,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(
         HomeUiState(
             recents = data.recents.value,
-            downloadsLinked = !data.downloadsTreeUri.value.isNullOrBlank(),
+            linkedFolders = data.linkedFolders.value,
+            downloadsLinked = data.linkedFolders.value.isNotEmpty(),
+            folderPickerHintShown = data.folderPickerHintShown.value,
             library = data.library.value,
             collections = data.collections.value,
             theme = data.theme.value,
@@ -79,9 +83,19 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { data.library.collect { list -> _state.update { it.copy(library = list) } } }
         viewModelScope.launch { data.collections.collect { cols -> _state.update { it.copy(collections = cols) } } }
         viewModelScope.launch {
-            data.downloadsTreeUri.collect { treeUri ->
-                _state.update { it.copy(downloadsLinked = !treeUri.isNullOrBlank()) }
+            data.linkedFolders.collect { folders ->
+                _state.update {
+                    it.copy(
+                        linkedFolders = folders,
+                        downloadsLinked = folders.isNotEmpty(),
+                    )
+                }
                 refreshDownloads()
+            }
+        }
+        viewModelScope.launch {
+            data.folderPickerHintShown.collect { shown ->
+                _state.update { it.copy(folderPickerHintShown = shown) }
             }
         }
         viewModelScope.launch { data.theme.collect { mode -> _state.update { it.copy(theme = mode) } } }
@@ -97,7 +111,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshDownloads() {
         viewModelScope.launch {
-            val list = scanRecentDownloads(getApplication(), data.downloadsTreeUri.value)
+            val list = scanRecentDownloads(getApplication(), data.linkedFolders.value)
             _state.update { it.copy(downloads = list) }
         }
     }
@@ -109,9 +123,26 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 resolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: SecurityException) {
             }
-            data.setDownloadsTreeUri(treeUri.toString())
+            data.addLinkedFolder(treeUri.toString())
+            data.markFolderPickerHintShown()
         }
     }
+
+    fun unlinkFolder(treeUriStr: String) {
+        viewModelScope.launch {
+            val resolver = getApplication<Application>().contentResolver
+            try {
+                resolver.releasePersistableUriPermission(
+                    Uri.parse(treeUriStr),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            } catch (_: SecurityException) {
+            }
+            data.removeLinkedFolder(treeUriStr)
+        }
+    }
+
+    fun dismissFolderPickerHint() = data.markFolderPickerHintShown()
 
     fun removeRecent(doc: DocumentRef) {
         val old = _state.value.recents
@@ -231,12 +262,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                             name.endsWith(".pdf", true) || name.endsWith(".epub", true)
                         if (isBook) {
                             val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
-                            runCatching {
+                            try {
                                 val doc = inspect(fileUri).copy(readingMode = true)
                                 val cover = extractCoverThumbnail(context, doc)
                                 data.addLibraryBook(LibraryBook(doc = doc, coverPath = cover, readingMode = true))
                                 importedUris.add(doc.uri)
-                            }
+                            } catch (_: Exception) {}
                         }
                     }
                 }

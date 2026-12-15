@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +39,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.DropdownMenu
@@ -44,10 +47,12 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -116,6 +121,8 @@ internal fun HomeDashboardContent(
     onOpenDocument: (DocumentRef, Rect?) -> Unit,
     onRemoveRecent: (DocumentRef) -> Unit = {},
     onLinkDownloads: () -> Unit,
+    onUnlinkFolder: (String) -> Unit = {},
+    onDismissFolderPickerHint: () -> Unit = {},
     onRefreshDownloads: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
     onPaletteChange: (AppPalette) -> Unit,
@@ -194,7 +201,11 @@ internal fun HomeDashboardContent(
                         DownloadsColumn(
                             downloads = state.downloads,
                             linked = state.downloadsLinked,
+                            linkedFolders = state.linkedFolders,
+                            folderPickerHintShown = state.folderPickerHintShown,
                             onLinkDownloads = onLinkDownloads,
+                            onUnlinkFolder = onUnlinkFolder,
+                            onDismissFolderPickerHint = onDismissFolderPickerHint,
                             onRefreshDownloads = onRefreshDownloads,
                             onOpenDocument = onOpenDocument,
                         )
@@ -226,9 +237,15 @@ internal fun HomeDashboardContent(
                     Spacer(Modifier.height(LeafSpacing.m))
                     DownloadsHeader(
                         linked = state.downloadsLinked,
+                        linkedFolders = state.linkedFolders,
                         onLinkDownloads = onLinkDownloads,
+                        onUnlinkFolder = onUnlinkFolder,
                         onRefreshDownloads = onRefreshDownloads,
                     )
+                    if (!state.folderPickerHintShown) {
+                        FolderPickerHintCard(onDismiss = onDismissFolderPickerHint)
+                        Spacer(Modifier.height(LeafSpacing.s))
+                    }
                     LazyColumn(
                         contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 96.dp),
                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -571,7 +588,11 @@ private fun StackPreviewCanvas(kind: FileKind, modifier: Modifier = Modifier) {
 private fun DownloadsColumn(
     downloads: List<DocumentRef>,
     linked: Boolean,
+    linkedFolders: List<String>,
+    folderPickerHintShown: Boolean,
     onLinkDownloads: () -> Unit,
+    onUnlinkFolder: (String) -> Unit,
+    onDismissFolderPickerHint: () -> Unit,
     onRefreshDownloads: () -> Unit,
     onOpenDocument: (DocumentRef, Rect?) -> Unit,
 ) {
@@ -580,7 +601,19 @@ private fun DownloadsColumn(
         modifier = Modifier.fillMaxSize(),
     ) {
         item(key = "dl-header") {
-            DownloadsHeader(linked, onLinkDownloads, onRefreshDownloads)
+            DownloadsHeader(
+                linked = linked,
+                linkedFolders = linkedFolders,
+                onLinkDownloads = onLinkDownloads,
+                onUnlinkFolder = onUnlinkFolder,
+                onRefreshDownloads = onRefreshDownloads,
+            )
+        }
+        if (!folderPickerHintShown) {
+            item(key = "dl-hint") {
+                FolderPickerHintCard(onDismiss = onDismissFolderPickerHint)
+                Spacer(Modifier.height(LeafSpacing.s))
+            }
         }
         if (downloads.isEmpty()) {
             item(key = "dl-empty") {
@@ -603,34 +636,93 @@ private fun DownloadsColumn(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DownloadsHeader(
     linked: Boolean,
+    linkedFolders: List<String>,
     onLinkDownloads: () -> Unit,
+    onUnlinkFolder: (String) -> Unit,
     onRefreshDownloads: () -> Unit,
 ) {
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
             .padding(bottom = LeafSpacing.s),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            "Recent in Downloads",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        IconButton(onClick = onRefreshDownloads, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh Downloads", modifier = Modifier.size(18.dp))
-        }
-        IconButton(onClick = onLinkDownloads, modifier = Modifier.size(32.dp)) {
-            Icon(
-                Icons.Rounded.FolderOpen,
-                contentDescription = if (linked) "Change Downloads folder" else "Link Downloads folder",
-                tint = if (linked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Your folders",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
             )
+            IconButton(onClick = onRefreshDownloads, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh folders", modifier = Modifier.size(18.dp))
+            }
+            IconButton(onClick = onLinkDownloads, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    Icons.Rounded.FolderOpen,
+                    contentDescription = if (linked) "Add folder" else "Link folder",
+                    tint = if (linked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        if (linkedFolders.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(LeafSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(LeafSpacing.xs),
+                modifier = Modifier.fillMaxWidth().padding(top = LeafSpacing.xs),
+            ) {
+                linkedFolders.forEach { treeUri ->
+                    val label = remember(treeUri) { folderDisplayName(treeUri) }
+                    InputChip(
+                        selected = true,
+                        onClick = { onUnlinkFolder(treeUri) },
+                        label = {
+                            Text(
+                                label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        trailingIcon = {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Unlink $label",
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderPickerHintCard(onDismiss: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = LeafSpacing.m, vertical = LeafSpacing.s)) {
+            Text(
+                "Android doesn't let apps link the whole Download folder. Pick a folder inside it, or Documents. Files you open with 'Open a file' work from anywhere.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) {
+                    Text("Got it")
+                }
+            }
         }
     }
 }
@@ -645,13 +737,13 @@ private fun DownloadsEmptyCard(linked: Boolean, onLinkDownloads: () -> Unit) {
     ) {
         Column(Modifier.padding(LeafSpacing.l)) {
             Text(
-                if (linked) "No supported files found in Downloads yet." else "Link your Downloads folder",
+                if (linked) "No supported files found in linked folders yet." else "Link a folder",
                 style = MaterialTheme.typography.titleSmall,
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                if (linked) "Newly downloaded PDFs, Word docs, Excel sheets, and EPUBs will appear here."
-                else "Android hides browser downloads by default. Tap below to grant read-only access to your Downloads folder.",
+                if (linked) "Newly added PDFs, Word docs, Excel sheets, and EPUBs in your linked folders will appear here."
+                else "Pick a folder inside Downloads, Documents, or anywhere else to grant read-only access.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -660,7 +752,7 @@ private fun DownloadsEmptyCard(linked: Boolean, onLinkDownloads: () -> Unit) {
                 OutlinedButton(onClick = onLinkDownloads) {
                     Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Link Downloads")
+                    Text("Link folder")
                 }
             }
         }

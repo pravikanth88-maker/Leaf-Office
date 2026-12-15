@@ -1,6 +1,7 @@
 package org.leafoffice.feature.home
 
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -202,7 +203,13 @@ fun HomeRoute(
         onOpen = { mimeTypes -> picker.launch(mimeTypes) },
         onAddBook = { bookPicker.launch(arrayOf(Mime.PDF, Mime.EPUB)) },
         onAddFolder = { folderPicker.launch(null) },
-        onLinkDownloads = { downloadsFolderPicker.launch(null) },
+        onLinkDownloads = {
+            downloadsFolderPicker.launch(
+                DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download"),
+            )
+        },
+        onUnlinkFolder = viewModel::unlinkFolder,
+        onDismissFolderPickerHint = viewModel::dismissFolderPickerHint,
         onRefreshDownloads = viewModel::refreshDownloads,
         onCreateCollection = viewModel::createCollection,
         onAddBookToCollection = viewModel::addBookToCollection,
@@ -239,6 +246,8 @@ fun HomeScreen(
     onAddBook: () -> Unit = {},
     onAddFolder: () -> Unit = {},
     onLinkDownloads: () -> Unit = {},
+    onUnlinkFolder: (String) -> Unit = {},
+    onDismissFolderPickerHint: () -> Unit = {},
     onRefreshDownloads: () -> Unit = {},
     onCreateCollection: (String, String) -> Unit = { _, _ -> },
     onAddBookToCollection: (String, String) -> Unit = { _, _ -> },
@@ -397,6 +406,8 @@ fun HomeScreen(
                             onOpenDocument = onRecentClick,
                             onRemoveRecent = onRemoveRecent,
                             onLinkDownloads = onLinkDownloads,
+                            onUnlinkFolder = onUnlinkFolder,
+                            onDismissFolderPickerHint = onDismissFolderPickerHint,
                             onRefreshDownloads = onRefreshDownloads,
                             onThemeChange = onThemeChange,
                             onPaletteChange = onPaletteChange,

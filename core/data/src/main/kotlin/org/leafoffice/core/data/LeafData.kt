@@ -68,8 +68,11 @@ class LeafData private constructor(context: Context) {
     private val _collections = MutableStateFlow(readCollections())
     val collections: StateFlow<List<BookCollection>> = _collections.asStateFlow()
 
-    private val _downloadsTreeUri = MutableStateFlow(prefs.getString(KEY_DOWNLOADS_TREE, null))
-    val downloadsTreeUri: StateFlow<String?> = _downloadsTreeUri.asStateFlow()
+    private val _linkedFolders = MutableStateFlow(readLinkedFolders())
+    val linkedFolders: StateFlow<List<String>> = _linkedFolders.asStateFlow()
+
+    private val _folderPickerHintShown = MutableStateFlow(prefs.getBoolean(KEY_FOLDER_HINT_SHOWN, false))
+    val folderPickerHintShown: StateFlow<Boolean> = _folderPickerHintShown.asStateFlow()
 
     fun setTheme(mode: ThemeMode) {
         _theme.value = mode
@@ -171,10 +174,41 @@ class LeafData private constructor(context: Context) {
         }
     }
 
-    fun setDownloadsTreeUri(uri: String?) {
-        _downloadsTreeUri.value = uri
-        if (uri == null) prefs.edit().remove(KEY_DOWNLOADS_TREE).apply()
-        else prefs.edit().putString(KEY_DOWNLOADS_TREE, uri).apply()
+    fun addLinkedFolder(uri: String) {
+        val next = (_linkedFolders.value + uri).distinct()
+        _linkedFolders.value = next
+        prefs.edit().putString(KEY_LINKED_FOLDERS, JSONArray(next).toString()).apply()
+    }
+
+    fun removeLinkedFolder(uri: String) {
+        val next = _linkedFolders.value.filterNot { it == uri }
+        _linkedFolders.value = next
+        prefs.edit().putString(KEY_LINKED_FOLDERS, JSONArray(next).toString()).apply()
+    }
+
+    fun markFolderPickerHintShown() {
+        _folderPickerHintShown.value = true
+        prefs.edit().putBoolean(KEY_FOLDER_HINT_SHOWN, true).apply()
+    }
+
+    private fun readLinkedFolders(): List<String> {
+        val raw = prefs.getString(KEY_LINKED_FOLDERS, null)
+        if (!raw.isNullOrBlank()) {
+            return runCatching {
+                val arr = JSONArray(raw)
+                List(arr.length()) { arr.getString(it) }.filter { it.isNotBlank() }
+            }.getOrDefault(emptyList())
+        }
+        val legacy = prefs.getString(KEY_DOWNLOADS_TREE, null)
+        if (!legacy.isNullOrBlank()) {
+            val migrated = listOf(legacy)
+            prefs.edit()
+                .putString(KEY_LINKED_FOLDERS, JSONArray(migrated).toString())
+                .remove(KEY_DOWNLOADS_TREE)
+                .apply()
+            return migrated
+        }
+        return emptyList()
     }
 
     fun deleteCollection(collectionId: String) = updateCollections { list ->
@@ -299,6 +333,8 @@ class LeafData private constructor(context: Context) {
         private const val KEY_LIBRARY = "library"
         private const val KEY_COLLECTIONS = "collections"
         private const val KEY_DOWNLOADS_TREE = "downloads_tree"
+        private const val KEY_LINKED_FOLDERS = "linked_folders"
+        private const val KEY_FOLDER_HINT_SHOWN = "folder_hint_shown"
         private const val MAX_RECENTS = 30
 
         @Volatile
