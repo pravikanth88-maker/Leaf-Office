@@ -1,5 +1,7 @@
 package org.leafoffice.feature.workspace.sheet
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.Stable
@@ -42,9 +44,13 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         private set
 
     var selectedSheet by mutableIntStateOf(0)
-    var selectedRow by mutableIntStateOf(0)
-    var selectedCol by mutableIntStateOf(0)
+    var selection by mutableStateOf(CellRange(0, 0, 0, 0))
+    var active by mutableStateOf(CellRef(0, 0))
+    var editingInPlace by mutableStateOf(false)
     var extraCols by mutableIntStateOf(0)
+
+    val selectedRow: Int get() = active.row
+    val selectedCol: Int get() = active.col
 
     /** What the formula bar shows; committed to the selected cell by [commitFormula]. */
     var formulaText by mutableStateOf("")
@@ -135,16 +141,65 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
     /** Selects a cell, first saving whatever was typed into the formula bar for the old one. */
     fun select(row: Int, col: Int) {
         commitFormula()
-        selectedRow = row
-        selectedCol = col
+        editingInPlace = false
+        val target = CellRef(row.coerceAtLeast(0), col.coerceAtLeast(0))
+        active = target
+        selection = CellRange.single(target)
         syncFormula()
+    }
+
+    fun selectRange(anchor: CellRef, end: CellRef) {
+        commitFormula()
+        editingInPlace = false
+        val safeAnchor = CellRef(anchor.row.coerceAtLeast(0), anchor.col.coerceAtLeast(0))
+        val safeEnd = CellRef(end.row.coerceAtLeast(0), end.col.coerceAtLeast(0))
+        active = safeAnchor
+        selection = CellRange.of(safeAnchor, safeEnd)
+        syncFormula()
+    }
+
+    fun extendSelection(end: CellRef) {
+        val safeEnd = CellRef(end.row.coerceAtLeast(0), end.col.coerceAtLeast(0))
+        selection = CellRange.of(active, safeEnd)
+    }
+
+    fun moveActive(dRow: Int, dCol: Int, extend: Boolean = false) {
+        if (extend) {
+            val cur = selection.normalized()
+            val endRow = if (active.row == cur.top) cur.bottom else cur.top
+            val endCol = if (active.col == cur.left) cur.right else cur.left
+            extendSelection(CellRef((endRow + dRow).coerceAtLeast(0), (endCol + dCol).coerceAtLeast(0)))
+        } else {
+            select((active.row + dRow).coerceAtLeast(0), (active.col + dCol).coerceAtLeast(0))
+        }
+    }
+
+    fun startEditing(initialText: String? = null) {
+        if (initialText != null) {
+            formulaText = initialText
+        }
+        editingInPlace = true
+    }
+
+    fun cancelEditing() {
+        editingInPlace = false
+        syncFormula()
+    }
+
+    fun commitEditing(moveRowDelta: Int = 0, moveColDelta: Int = 0) {
+        commitFormula()
+        editingInPlace = false
+        if (moveRowDelta != 0 || moveColDelta != 0) {
+            select((active.row + moveRowDelta).coerceAtLeast(0), (active.col + moveColDelta).coerceAtLeast(0))
+        }
     }
 
     fun selectSheet(index: Int) {
         commitFormula()
+        editingInPlace = false
         selectedSheet = index.coerceIn(0, sheets.lastIndex)
-        selectedRow = 0
-        selectedCol = 0
+        active = CellRef(0, 0)
+        selection = CellRange(0, 0, 0, 0)
         syncFormula()
     }
 
@@ -164,15 +219,110 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         all.toMutableList().apply { set(selectedSheet, table.copy(rows = rows.map { it.toList() })) }
     }
 
-    fun addRow() = mutate { all ->
-        val table = all.getOrNull(selectedSheet) ?: return@mutate all
-        val at = (selectedRow + 1).coerceAtMost(table.rows.size)
-        val rows = table.rows.toMutableList().apply { add(at, emptyList()) }
-        all.toMutableList().apply { set(selectedSheet, table.copy(rows = rows)) }
+    fun addRow() = insertRowBelow()
+
+    fun insertRowAbove() = insertRowAt(selectedRow)
+
+    fun insertRowBelow() = insertRowAt((selectedRow + 1).coerceAtMost(sheet.rows.size))
+
+    private fun insertRowAt(at: Int) {
+        commitFormula()
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            all.toMutableList().apply { set(selectedSheet, insertRowInTable(table, at)) }
+        }
+        syncFormula()
+    }
+
+    fun deleteSelectedRow() {
+        commitFormula()
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            all.toMutableList().apply { set(selectedSheet, deleteRowInTable(table, selectedRow)) }
+        }
+        val maxRow = (sheet.rows.size - 1).coerceAtLeast(0)
+        if (active.row > maxRow) {
+            active = active.copy(row = maxRow)
+            selection = CellRange.single(active)
+        }
+        syncFormula()
     }
 
     fun addColumn() {
         extraCols++
+    }
+
+    fun insertColLeft() = insertColAt(selectedCol)
+
+    fun insertColRight() = insertColAt(selectedCol + 1)
+
+    private fun insertColAt(at: Int) {
+        commitFormula()
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            all.toMutableList().apply { set(selectedSheet, insertColInTable(table, at)) }
+        }
+        syncFormula()
+    }
+
+    fun deleteSelectedCol() {
+        commitFormula()
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            all.toMutableList().apply { set(selectedSheet, deleteColInTable(table, selectedCol)) }
+        }
+        syncFormula()
+    }
+
+    fun clearSelection() {
+        commitFormula()
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            all.toMutableList().apply { set(selectedSheet, clearRangeInTable(table, selection)) }
+        }
+        syncFormula()
+    }
+
+    fun copySelection(context: Context) {
+        commitFormula()
+        val tsv = formatRangeAsTsv(sheet.rows, selection)
+        val html = formatRangeAsHtml(sheet.rows, selection)
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newHtmlText("Leaf Office", tsv, html))
+        status = "Copied ${selection.rowCount}×${selection.colCount}"
+    }
+
+    fun cutSelection(context: Context) {
+        copySelection(context)
+        clearSelection()
+    }
+
+    fun pasteFromClipboard(context: Context) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        val text = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() ?: return
+        pasteGrid(parseClipboardGrid(text))
+    }
+
+    fun pasteGrid(grid: List<List<String>>) {
+        if (grid.isEmpty()) return
+        commitFormula()
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            all.toMutableList().apply { set(selectedSheet, applyPasteToTable(table, active, grid)) }
+        }
+        val endRow = (active.row + grid.size - 1).coerceAtLeast(active.row)
+        val endCol = (active.col + (grid.maxOfOrNull { it.size } ?: 1) - 1).coerceAtLeast(active.col)
+        selection = CellRange.of(active, CellRef(endRow, endCol))
+        syncFormula()
+    }
+
+    fun setColumnWidth(col: Int, widthDp: Float) {
+        val clamped = widthDp.coerceIn(48f, 360f)
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            val nextWidths = table.colWidths.toMutableMap().apply { put(col, clamped) }
+            all.toMutableList().apply { set(selectedSheet, table.copy(colWidths = nextWidths)) }
+        }
     }
 
     fun sortColumn(ascending: Boolean) {

@@ -95,9 +95,6 @@ internal fun SheetViewer(
     val ribbon = LocalRibbonVisible.current
     var fxMenuOpen by remember { mutableStateOf(false) }
 
-    val transform = rememberTransformableState { _, zoomChange, _, _ ->
-        ui.setZoom(window.id, ui.zoomOf(window.id) * zoomChange)
-    }
     val zoom = ui.zoomOf(window.id)
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val cellBg = if (dark) Color(0xFF171C19) else Color.White
@@ -109,8 +106,7 @@ internal fun SheetViewer(
 
     Box(
         modifier
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .transformable(transform),
+            .background(MaterialTheme.colorScheme.surfaceContainer),
     ) {
         when (val load = session.load) {
             SheetSession.Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -172,8 +168,13 @@ internal fun SheetViewer(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                                val selLabel = if (session.selection.rowCount == 1 && session.selection.colCount == 1) {
+                                    a1(session.active)
+                                } else {
+                                    session.selection.toA1()
+                                }
                                 Text(
-                                    "${SheetWriter.columnLabel(selectedCol)}${selectedRow + 1}",
+                                    selLabel,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = LeafSpacing.s, vertical = 4.dp),
@@ -231,82 +232,12 @@ internal fun SheetViewer(
                     }
                     HorizontalDivider(color = gridLine)
 
-                    // Column headers (A, B, C...) scroll sideways with the cells.
-                    Row(Modifier.fillMaxWidth().background(headerBg)) {
-                        Box(Modifier.width(rowNumW).height(rowH).border(0.5.dp, gridLine))
-                        Row(Modifier.horizontalScroll(hScroll)) {
-                            repeat(colCount) { col ->
-                                Box(
-                                    Modifier
-                                        .width(cellW)
-                                        .height(rowH)
-                                        .background(if (col == selectedCol) selectionTint else headerBg)
-                                        .border(0.5.dp, gridLine),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        SheetWriter.columnLabel(col),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    HorizontalDivider(color = gridLine)
-
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                        items(rowCount) { rowIndex ->
-                            val row = rows.getOrNull(rowIndex).orEmpty()
-                            val bg = if (rowIndex % 2 == 1) altBg else cellBg
-                            Row(Modifier.fillMaxWidth()) {
-                                Box(
-                                    Modifier
-                                        .width(rowNumW)
-                                        .height(rowH)
-                                        .background(if (rowIndex == selectedRow) selectionTint else headerBg)
-                                        .border(0.5.dp, gridLine),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        "${rowIndex + 1}",
-                                        fontSize = (11.5f * zoom).sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Row(Modifier.horizontalScroll(hScroll)) {
-                                    repeat(colCount) { col ->
-                                        val raw = row.getOrNull(col).orEmpty()
-                                        val display = remember(raw, rows) { FormulaEngine.evaluate(raw, rows) }
-                                        val numeric = display.toDoubleOrNull() != null
-                                        val isSelected = rowIndex == selectedRow && col == selectedCol
-                                        Box(
-                                            Modifier
-                                                .width(cellW)
-                                                .height(rowH)
-                                                .background(if (isSelected) activeCellBorder.copy(alpha = 0.12f) else bg)
-                                                .border(
-                                                    width = if (isSelected) 1.5.dp else 0.5.dp,
-                                                    color = if (isSelected) activeCellBorder else gridLine,
-                                                )
-                                                .clickable { session.select(rowIndex, col) }
-                                                .padding(horizontal = 8.dp),
-                                            contentAlignment = if (numeric) Alignment.CenterEnd else Alignment.CenterStart,
-                                        ) {
-                                            Text(
-                                                display,
-                                                fontSize = (13f * zoom).sp,
-                                                textAlign = if (numeric) TextAlign.End else TextAlign.Start,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    SheetGrid(
+                        session = session,
+                        zoom = zoom,
+                        onZoomChange = { ui.setZoom(window.id, it) },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
 
                     // Sheet tabs, add sheet, and the column summary.
                     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 2.dp) {
