@@ -1,6 +1,11 @@
 package org.leafoffice.core.designsystem.theme
 
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
@@ -8,6 +13,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.leafoffice.core.model.MotionSettings
+import kotlin.math.roundToInt
 
 /** Spacing scale. Use these instead of raw dp values. */
 object LeafSpacing {
@@ -27,26 +34,54 @@ object LeafSpacing {
 }
 
 /**
- * Motion: physics-based springs only. Springs are interruptible and keep velocity when a gesture
- * or a new target arrives mid-animation, which is what makes motion feel smooth rather than "played".
+ * Motion: physics-based springs. Springs are interruptible and keep velocity when a gesture or a new
+ * target arrives mid-animation, which is what makes motion feel smooth rather than "played".
+ *
+ * Every spec is scaled by [speed], the user's Settings choice: 2 = twice as long, 0 = instant.
  */
 object LeafMotion {
+    /** Duration multiplier from Settings > Animations. 0 turns animation off. */
+    @Volatile
+    var speed: Float = 1f
+
+    /** Animations are on (speed above zero). */
+    val enabled: Boolean get() = speed > 0f
+
     /** Default for most UI movement: settles quickly with no visible overshoot. */
-    fun <T> standard(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.9f, stiffness = 380f)
+    fun <T> standard(): FiniteAnimationSpec<T> = scaledSpring(0.9f, 380f)
 
     /** Larger, expressive moves (screens, sheets, hero elements): a touch of bounce. */
-    fun <T> emphasized(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.78f, stiffness = 220f)
+    fun <T> emphasized(): FiniteAnimationSpec<T> = scaledSpring(0.78f, 220f)
 
     /** Immediate feedback (press, toggle): very stiff, no bounce. */
-    fun <T> quick(): FiniteAnimationSpec<T> = spring(dampingRatio = 1f, stiffness = 1500f)
+    fun <T> quick(): FiniteAnimationSpec<T> = scaledSpring(1f, 1500f)
 
     /** Tactile press feedback: quick enough to feel instant, soft enough to be seen on tablets. */
-    fun <T> press(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.82f, stiffness = 900f)
+    fun <T> press(): FiniteAnimationSpec<T> = scaledSpring(0.82f, 900f)
+
+    /** A bouncy landing, for the wobbly-windows effect. */
+    fun <T> jelly(): FiniteAnimationSpec<T> = scaledSpring(0.28f, 170f)
+
+    /** A fixed-length animation of [millis] at normal speed (effects whose pacing is designed in time). */
+    fun <T> timed(millis: Int, easing: Easing = FastOutSlowInEasing): FiniteAnimationSpec<T> =
+        if (!enabled) snap() else tween(scaledMillis(millis), easing = easing)
+
+    /** [millis] at the current speed. */
+    fun scaledMillis(millis: Int): Int = (millis * speed).roundToInt().coerceAtLeast(0)
+
+    /** Spring time scales with 1/sqrt(stiffness), so divide stiffness by speed squared. */
+    private fun <T> scaledSpring(damping: Float, stiffness: Float): FiniteAnimationSpec<T> {
+        val s = speed
+        if (s <= 0f) return snap()
+        return spring(dampingRatio = damping, stiffness = stiffness / (s * s))
+    }
 
     /** Scale applied to pressable surfaces while held. */
     const val PRESSED_SCALE = 0.95f
 }
 
+/** The user's window-effect choices; provided at the root of the app. */
+val LocalMotionSettings = staticCompositionLocalOf { MotionSettings() }
 internal val LeafShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),

@@ -82,14 +82,32 @@ import org.leafoffice.feature.workspace.reader.BookPager
 import org.leafoffice.feature.workspace.pdf.PdfViewerState
 import org.leafoffice.feature.workspace.sheet.SheetSession
 import org.leafoffice.feature.workspace.text.TextSession
-import org.leafoffice.core.designsystem.effect.burnAway
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloat
+import org.leafoffice.core.designsystem.effect.closeEffect
+import org.leafoffice.core.designsystem.effect.cubeFace
+import org.leafoffice.core.designsystem.effect.durationMillis
+import org.leafoffice.core.designsystem.effect.windowTransition
+import org.leafoffice.core.designsystem.theme.LocalMotionSettings
+import org.leafoffice.core.model.CloseEffect
+import org.leafoffice.core.model.MinimizeEffect
+import org.leafoffice.core.model.TabEffect
 import org.leafoffice.core.designsystem.effect.rememberReducedMotion
 import org.leafoffice.core.designsystem.theme.LeafMotion
 
 internal const val MIN_ZOOM = 0.5f
 internal const val MAX_ZOOM = 3f
-private const val BURN_WINDOW_MS = 1400
-private const val BURN_TAB_MS = 1100
+/** Length of the magic-lamp minimize at normal speed. */
+private const val LAMP_MS = 620
+
+/** Wobbly windows: how hard the landing kicks, and how far the window squashes. */
+private const val WOBBLE_KICK = 9f
+private const val WOBBLE_AMOUNT = 0.035f
+
+/** Cube tab switch length at normal speed. */
+private const val CUBE_MS = 520
 
 /** UI-only workspace state: animations in flight and per-tab view settings. */
 @Stable
@@ -210,6 +228,8 @@ fun WorkspaceLayer(
 ) {
     val ui = remember { WorkspaceUi() }
     val presence = remember { Animatable(if (state.visible) 1f else 0f) }
+    val wobble = remember { Animatable(0f) }
+    val motion = LocalMotionSettings.current
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotion()
     val snackbar = remember { SnackbarHostState() }
@@ -225,7 +245,22 @@ fun WorkspaceLayer(
 
     LaunchedEffect(state.visible) {
         val target = if (state.visible) 1f else 0f
-        if (reducedMotion) presence.snapTo(target) else presence.animateTo(target, LeafMotion.emphasized())
+        if (reducedMotion || !LeafMotion.enabled) {
+            presence.snapTo(target)
+            return@LaunchedEffect
+        }
+        val spec: AnimationSpec<Float> = when (motion.minimize) {
+            // The lamp is designed in time: the pinch and the pour must not bounce past the dock.
+            MinimizeEffect.MagicLamp -> LeafMotion.timed(LAMP_MS, FastOutSlowInEasing)
+            MinimizeEffect.Glide -> LeafMotion.standard()
+            MinimizeEffect.Scale -> LeafMotion.emphasized()
+        }
+        presence.animateTo(target, spec)
+        // Wobbly windows: the document lands like jelly.
+        if (state.visible && motion.wobbly) {
+            wobble.snapTo(0f)
+            wobble.animateTo(0f, LeafMotion.jelly(), initialVelocity = WOBBLE_KICK)
+        }
     }
     // Reader mode is remembered between launches.
     val data = LeafData.get(LocalContext.current)
@@ -269,7 +304,7 @@ fun WorkspaceLayer(
         scope.launch { snackbar.showSnackbar("No app on this device can create files.") }
     }
 
-    val actions = remember(onActivate, onToggleSplit, onCloseSplit, onClose, onMinimize, onToggleMaximize, reducedMotion) {
+    val actions = remember(onActivate, onToggleSplit, onCloseSplit, onClose, onMinimize, onToggleMaximize, reducedMotion, motion.close) {
         WorkspaceActions(
             activate = onActivate,
             toggleSplit = onToggleSplit,
@@ -282,7 +317,7 @@ fun WorkspaceLayer(
                     ui.pendingClose = PendingClose(id, origin)
                     return@close
                 }
-                if (id != s.activeId || reducedMotion) {
+                if (id != s.activeId || reducedMotion || !LeafMotion.enabled || motion.close == CloseEffect.None) {
                     onClose(id)
                     return@close
                 }
@@ -293,7 +328,7 @@ fun WorkspaceLayer(
                     ui.burn.snapTo(0f)
                     // Linear progress already reads as "catching, then spreading": the burnt area
                     // grows with the square of the distance the front has travelled.
-                    ui.burn.animateTo(1f, tween(if (whole) BURN_WINDOW_MS else BURN_TAB_MS, easing = LinearEasing))
+                    ui.burn.animateTo(1f, LeafMotion.timed(motion.close.durationMillis(whole), LinearEasing))
                     if (whole) presence.snapTo(0f) else ui.skipNextSwitch = true
                     onClose(id)
                 }
@@ -317,8 +352,17 @@ fun WorkspaceLayer(
     BoxWithConstraints(
         modifier
             .fillMaxSize()
-            .graphicsLayer { genie(presence.value, originRect, cornerPx) }
-            .burnAway(
+            .graphicsLayer {
+                val w = wobble.value
+                if (w != 0f) {
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                    scaleX = 1f + WOBBLE_AMOUNT * w
+                    scaleY = 1f - WOBBLE_AMOUNT * w
+                }
+            }
+            .windowTransition(motion.minimize, { presence.value }, originRect, cornerPx)
+            .closeEffect(
+                motion.close,
                 progress = { if (ui.closing?.wholeWindow == true) ui.burn.value else 0f },
                 origin = { ui.burnOrigin },
             ),
@@ -346,34 +390,20 @@ fun WorkspaceLayer(
     }
 }
 
-/** Grows from (p = 0) or shrinks into the [origin] rectangle; scales up from the centre without one. */
-private fun GraphicsLayerScope.genie(p: Float, origin: Rect?, cornerPx: Float) {
-    alpha = (p * 3f).coerceIn(0f, 1f)
-    if (origin != null && size.width > 0f && size.height > 0f) {
-        transformOrigin = TransformOrigin(0f, 0f)
-        scaleX = lerp(origin.width / size.width, 1f, p)
-        scaleY = lerp(origin.height / size.height, 1f, p)
-        translationX = lerp(origin.left, 0f, p)
-        translationY = lerp(origin.top, 0f, p)
-    } else {
-        transformOrigin = TransformOrigin.Center
-        val s = lerp(0.88f, 1f, p)
-        scaleX = s
-        scaleY = s
-        translationY = lerp(size.height * 0.06f, 0f, p)
-    }
-    // Rounded while in flight; divide by the scale so corners look the same size on screen.
-    val radius = (cornerPx * (1f - p)).coerceAtLeast(0f) / minOf(scaleX, scaleY).coerceAtLeast(0.05f)
-    shape = if (radius > 0.5f) RoundedCornerShape(radius) else RectangleShape
-    clip = radius > 0.5f
-}
-
 /** The document area: the active tab (plus optional split-screen pane), tab-switch motion, and per-tab burn. */
 @Composable
 internal fun DocumentStage(state: WorkspaceState, ui: WorkspaceUi, modifier: Modifier = Modifier, onCloseSplit: (() -> Unit)? = null) {
     val active = state.active ?: return
     val split = state.split
     val order = state.windows.map { it.id }
+    val motion = LocalMotionSettings.current
+    // Which way the tabs move: towards a tab further right slides left, and the reverse.
+    val lastActive = remember { longArrayOf(active.id) }
+    val dir = remember(active.id) {
+        val d = if (order.indexOf(active.id) >= order.indexOf(lastActive[0])) 1 else -1
+        lastActive[0] = active.id
+        d
+    }
     val stageLayer = rememberGraphicsLayer()
     LaunchedEffect(ui.captureRequestWindowId) {
         if (ui.captureRequestWindowId != null) {
@@ -405,7 +435,7 @@ internal fun DocumentStage(state: WorkspaceState, ui: WorkspaceUi, modifier: Mod
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .burnAway(progress = { if (ui.isTabBurning(active.id)) ui.burn.value else 0f }),
+                        .closeEffect(motion.close, progress = { if (ui.isTabBurning(active.id)) ui.burn.value else 0f }),
                 )
                 Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                     VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -443,10 +473,14 @@ internal fun DocumentStage(state: WorkspaceState, ui: WorkspaceUi, modifier: Mod
                 targetState = active,
                 contentKey = { it.id },
                 transitionSpec = {
-                    if (ui.skipNextSwitch) {
+                    if (ui.skipNextSwitch || !LeafMotion.enabled) {
                         EnterTransition.None togetherWith ExitTransition.None
+                    } else if (motion.tab == TabEffect.Fade) {
+                        fadeIn(LeafMotion.standard()) togetherWith fadeOut(LeafMotion.standard())
+                    } else if (motion.tab == TabEffect.Cube) {
+                        // The faces are turned by cubeFace below; just keep the old tab until they finish.
+                        EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished
                     } else {
-                        val dir = if (order.indexOf(targetState.id) >= order.indexOf(initialState.id)) 1 else -1
                         (
                             slideInHorizontally(LeafMotion.emphasized()) { it * dir } +
                                 scaleIn(LeafMotion.emphasized(), initialScale = 0.9f) +
@@ -461,12 +495,28 @@ internal fun DocumentStage(state: WorkspaceState, ui: WorkspaceUi, modifier: Mod
                 label = "documentTabs",
                 modifier = Modifier.fillMaxSize(),
             ) { window ->
+                val cube = if (motion.tab == TabEffect.Cube && LeafMotion.enabled && !ui.skipNextSwitch) {
+                    val face by transition.animateFloat(
+                        transitionSpec = { LeafMotion.timed(CUBE_MS, FastOutSlowInEasing) },
+                        label = "cube",
+                    ) { s ->
+                        when (s) {
+                            EnterExitState.PreEnter -> dir.toFloat()
+                            EnterExitState.Visible -> 0f
+                            EnterExitState.PostExit -> -dir.toFloat()
+                        }
+                    }
+                    Modifier.graphicsLayer { cubeFace(face) }
+                } else {
+                    Modifier
+                }
                 DocumentView(
                     window,
                     ui,
                     Modifier
                         .fillMaxSize()
-                        .burnAway(progress = { if (ui.isTabBurning(window.id)) ui.burn.value else 0f }),
+                        .closeEffect(motion.close, progress = { if (ui.isTabBurning(window.id)) ui.burn.value else 0f })
+                        .then(cube),
                 )
             }
         }

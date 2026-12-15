@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Palette
@@ -140,6 +141,7 @@ private enum class HomeDestination(val label: String) {
     Home("Home"),
     Office("Office"),
     Library("Library"),
+    Settings("Settings"),
 }
 
 private enum class OfficeFilter(val label: String, val kind: FileKind?) {
@@ -366,11 +368,17 @@ fun HomeScreen(
                             icon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null) },
                             label = { Text(HomeDestination.Library.label) },
                         )
+                        NavigationBarItem(
+                            selected = destination == HomeDestination.Settings,
+                            onClick = { destination = HomeDestination.Settings },
+                            icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                            label = { Text(HomeDestination.Settings.label) },
+                        )
                     }
                 }
             },
             floatingActionButton = {
-                if (!useRail) {
+                if (!useRail && destination != HomeDestination.Settings) {
                     FloatingActionButton(
                         onClick = {
                             if (destination == HomeDestination.Library) onAddBook() else onOpen(Mime.ALL)
@@ -385,7 +393,7 @@ fun HomeScreen(
                 if (useRail) {
                     NavigationRail(
                         header = {
-                            FloatingActionButton(
+                            if (destination != HomeDestination.Settings) FloatingActionButton(
                                 onClick = {
                                     if (destination == HomeDestination.Library) onAddBook() else onOpen(Mime.ALL)
                                 },
@@ -413,6 +421,12 @@ fun HomeScreen(
                             onClick = { destination = HomeDestination.Library },
                             icon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null) },
                             label = { Text(HomeDestination.Library.label) },
+                        )
+                        NavigationRailItem(
+                            selected = destination == HomeDestination.Settings,
+                            onClick = { destination = HomeDestination.Settings },
+                            icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                            label = { Text(HomeDestination.Settings.label) },
                         )
                     }
                 }
@@ -452,6 +466,16 @@ fun HomeScreen(
                             onThemeChange = onThemeChange,
                             onPaletteChange = onPaletteChange,
                             onTextSizeChange = onTextSizeChange,
+                            contentPadding = insets,
+                        )
+                        HomeDestination.Settings -> SettingsContent(
+                            state = state,
+                            onThemeChange = onThemeChange,
+                            onPaletteChange = onPaletteChange,
+                            onTextSizeChange = onTextSizeChange,
+                            onAllowAllFiles = onAllowAllFiles,
+                            onLinkFolder = onLinkDownloads,
+                            onUnlinkFolder = onUnlinkFolder,
                             contentPadding = insets,
                         )
                         HomeDestination.Library -> LibraryContent(

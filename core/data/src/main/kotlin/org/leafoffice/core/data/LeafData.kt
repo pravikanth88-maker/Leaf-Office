@@ -12,6 +12,7 @@ import org.leafoffice.core.model.BookCollection
 import org.leafoffice.core.model.DocumentRef
 import org.leafoffice.core.model.FileKind
 import org.leafoffice.core.model.LibraryBook
+import org.leafoffice.core.model.MotionSettings
 
 enum class ThemeMode { System, Light, Dark }
 enum class AppPalette { Leaf, Ocean, Sunset, Slate }
@@ -79,6 +80,36 @@ class LeafData private constructor(context: Context) {
 
     private val _defaultPdfTipShown = MutableStateFlow(prefs.getBoolean(KEY_DEFAULT_PDF_TIP_SHOWN, false))
     val defaultPdfTipShown: StateFlow<Boolean> = _defaultPdfTipShown.asStateFlow()
+
+    private val _motion = MutableStateFlow(readMotion())
+
+    /** Animation speed and the window effects chosen in Settings. */
+    val motion: StateFlow<MotionSettings> = _motion.asStateFlow()
+
+    fun setMotion(settings: MotionSettings) {
+        _motion.value = settings
+        prefs.edit()
+            .putString(KEY_ANIM_SPEED, settings.speed.name)
+            .putString(KEY_CLOSE_EFFECT, settings.close.name)
+            .putString(KEY_MINIMIZE_EFFECT, settings.minimize.name)
+            .putString(KEY_TAB_EFFECT, settings.tab.name)
+            .putBoolean(KEY_WOBBLY, settings.wobbly)
+            .apply()
+    }
+
+    private fun readMotion(): MotionSettings {
+        val d = MotionSettings()
+        return MotionSettings(
+            speed = enumOr(KEY_ANIM_SPEED, d.speed),
+            close = enumOr(KEY_CLOSE_EFFECT, d.close),
+            minimize = enumOr(KEY_MINIMIZE_EFFECT, d.minimize),
+            tab = enumOr(KEY_TAB_EFFECT, d.tab),
+            wobbly = prefs.getBoolean(KEY_WOBBLY, d.wobbly),
+        )
+    }
+
+    private inline fun <reified E : Enum<E>> enumOr(key: String, fallback: E): E =
+        prefs.getString(key, null)?.let { name -> enumValues<E>().firstOrNull { it.name == name } } ?: fallback
 
     fun setTheme(mode: ThemeMode) {
         _theme.value = mode
@@ -366,6 +397,11 @@ class LeafData private constructor(context: Context) {
         private const val KEY_ALL_FILES_DISMISSED_AT = "all_files_dismissed_at"
         private const val KEY_PDF_PICKER_OPENS = "pdf_picker_opens"
         private const val KEY_DEFAULT_PDF_TIP_SHOWN = "default_pdf_tip_shown"
+        private const val KEY_ANIM_SPEED = "anim_speed"
+        private const val KEY_CLOSE_EFFECT = "close_effect"
+        private const val KEY_MINIMIZE_EFFECT = "minimize_effect"
+        private const val KEY_TAB_EFFECT = "tab_effect"
+        private const val KEY_WOBBLY = "wobbly"
         private const val MAX_RECENTS = 30
 
         @Volatile

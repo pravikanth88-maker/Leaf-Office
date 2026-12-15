@@ -16,7 +16,9 @@ import androidx.compose.ui.unit.Density
 import org.leafoffice.core.data.AppPalette
 import org.leafoffice.core.data.LeafData
 import org.leafoffice.core.data.ThemeMode
+import org.leafoffice.core.designsystem.theme.LeafMotion
 import org.leafoffice.core.designsystem.theme.LeafPalette
+import org.leafoffice.core.designsystem.theme.LocalMotionSettings
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +42,9 @@ class MainActivity : ComponentActivity() {
             val theme by data.theme.collectAsState()
             val appPalette by data.palette.collectAsState()
             val textSize by data.textSize.collectAsState()
+            val motion by data.motion.collectAsState()
+            // Every LeafMotion spec reads this, so the speed setting reaches all animations.
+            LeafMotion.speed = motion.speed.scale
             val dark = when (theme) {
                 ThemeMode.System -> isSystemInDarkTheme()
                 ThemeMode.Light -> false
@@ -59,6 +64,7 @@ class MainActivity : ComponentActivity() {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
                 LocalDensity provides Density(baseDensity.density, baseDensity.fontScale * textSize.scale),
+                LocalMotionSettings provides motion,
             ) {
                 LeafTheme(darkTheme = dark, palette = leafPalette) {
                     LeafApp(
