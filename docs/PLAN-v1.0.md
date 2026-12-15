@@ -1,5 +1,10 @@
 # Leaf Office v1.0: implementation plan (feedback round, then Play Store)
 
+This is the overview. **The build agent follows `docs/BUILD-GUIDE-v1.0.md`**, which has the exact
+files, code steps and checks for every task. Where the two differ, the build guide wins. For
+example, all-files access (P1.3 Fix B below) is an open decision for the project owner, not a
+task.
+
 Written for the build agent (Antigravity). Claude reviews each phase's diff and fixes bugs.
 
 ## Ground rules for the build agent
