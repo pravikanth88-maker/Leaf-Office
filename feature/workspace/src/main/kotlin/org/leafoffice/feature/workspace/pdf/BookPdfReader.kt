@@ -1,68 +1,66 @@
 package org.leafoffice.feature.workspace.pdf
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ViewDay
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
+import androidx.compose.ui.unit.min
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.launch
-import org.leafoffice.core.designsystem.theme.LeafSpacing
+import org.leafoffice.core.data.LeafData
 import org.leafoffice.feature.workspace.DocWindow
 import org.leafoffice.feature.workspace.WorkspaceUi
-import kotlin.math.absoluteValue
+import org.leafoffice.feature.workspace.reader.PageCurlBook
+import org.leafoffice.feature.workspace.reader.ReaderChrome
+import org.leafoffice.feature.workspace.reader.ReaderTheme
 
+/** Warms white paper towards sepia. */
 private val SEPIA_FILTER = ColorFilter.colorMatrix(
     ColorMatrix(
         floatArrayOf(
-            0.96f, 0f, 0f, 0f, 8f,
-            0f, 0.92f, 0f, 0f, 4f,
-            0f, 0f, 0.82f, 0f, -6f,
+            0.97f, 0f, 0f, 0f, 0f,
+            0f, 0.93f, 0f, 0f, 0f,
+            0f, 0f, 0.84f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    ),
+)
+
+/** Light pages become dark with light text, keeping hues roughly where they were. */
+private val NIGHT_PAGE_FILTER = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            -0.82f, 0f, 0f, 0f, 225f,
+            0f, -0.82f, 0f, 0f, 225f,
+            0f, 0f, -0.82f, 0f, 220f,
             0f, 0f, 0f, 1f, 0f,
         ),
     ),
 )
 
 /**
- * Horizontal 3D page-turn book reader for PDFs added to the Library in Book Reading Mode.
- * Allows switching back to standard continuous-scroll PDF mode anytime.
+ * Reading mode for PDFs added to the Library as books: one page at a time, turned like paper.
+ * Tap the middle for the page scrubber and paper colour; switch to continuous scrolling there.
  */
 @Composable
 internal fun BookPdfReader(
@@ -70,126 +68,85 @@ internal fun BookPdfReader(
     ui: WorkspaceUi,
     modifier: Modifier = Modifier,
 ) {
-    var scrollFallback by remember(window.id) { mutableStateOf(false) }
-    var controlsVisible by remember(window.id) { mutableStateOf(false) }
-    if (scrollFallback) {
+    if (window.id in ui.readerScroll) {
         PdfViewer(window, ui, modifier)
         return
     }
-
+    val context = LocalContext.current
+    val data = remember(context) { LeafData.get(context) }
     val docs: OpenDocuments = viewModel()
     val session = remember(window.id) { docs.pdf(window) }
-    val scope = rememberCoroutineScope()
+    val pager = remember(window.id) { ui.bookPager(window.id) }
+    val theme = ReaderTheme.of(ui.nightPages, ui.sepiaPages)
+    var chrome by remember { mutableStateOf(false) }
+    BackHandler(enabled = chrome) { chrome = false }
 
-    Box(
-        modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
-        contentAlignment = Alignment.Center,
-    ) {
+    Box(modifier.background(theme.paper), contentAlignment = Alignment.Center) {
         when (val load = session.load) {
             PdfSession.Load.Opening -> CircularProgressIndicator()
             is PdfSession.Load.Failed -> PdfViewer(window, ui, Modifier.fillMaxSize())
             is PdfSession.Load.Ready -> {
                 val doc = load.doc
-                val pagerState = rememberPagerState { doc.pageCount }
-                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    BoxWithConstraints(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(horizontal = LeafSpacing.l, vertical = LeafSpacing.m),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val targetWidthPx = with(LocalDensity.current) { maxWidth.coerceAtMost(780.dp).roundToPx() }
-                        HorizontalPager(
-                            state = pagerState,
-                            beyondViewportPageCount = 1,
-                            modifier = Modifier
-                                .widthIn(max = 780.dp)
-                                .fillMaxSize(),
-                        ) { index ->
-                            val pageSize = doc.pageSizes.getOrNull(index)
-                            val aspect = if (pageSize != null && pageSize.height > 0f) {
-                                pageSize.width / pageSize.height
-                            } else 0.707f
-                            val image = rememberPageImage(session, index, targetWidthPx.coerceIn(400, 1600))
-                            val pageOffset = (pagerState.currentPage - index) + pagerState.currentPageOffsetFraction
-
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .zIndex(-pageOffset.absoluteValue)
-                                    .graphicsLayer {
-                                        cameraDistance = 16f * density
-                                        transformOrigin = TransformOrigin(0f, 0.5f)
-                                        rotationY = (pageOffset * -75f).coerceIn(-90f, 90f)
-                                        alpha = (1f - pageOffset.absoluteValue * 0.3f).coerceIn(0f, 1f)
-                                    }
-                                    .pointerInput(index) {
-                                        detectTapGestures { offset ->
-                                            when {
-                                                offset.x > size.width * 0.68f && index < doc.pageCount - 1 -> {
-                                                    controlsVisible = false
-                                                    scope.launch { pagerState.animateScrollToPage(index + 1) }
-                                                }
-                                                offset.x < size.width * 0.32f && index > 0 -> {
-                                                    controlsVisible = false
-                                                    scope.launch { pagerState.animateScrollToPage(index - 1) }
-                                                }
-                                                else -> controlsVisible = !controlsVisible
-                                            }
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (ui.nightPages) Color(0xFF141815) else Color(0xFFFBF8F1),
-                                    shadowElevation = 10.dp,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(aspect, matchHeightConstraintsFirst = true),
-                                ) {
-                                    if (image != null) {
-                                        Image(
-                                            bitmap = image,
-                                            contentDescription = "Page ${index + 1}",
-                                            contentScale = ContentScale.Fit,
-                                            colorFilter = if (ui.nightPages) null else SEPIA_FILTER,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    } else {
-                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                            CircularProgressIndicator()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (controlsVisible) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.inverseSurface,
-                            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                            shadowElevation = 12.dp,
-                            modifier = Modifier.padding(bottom = LeafSpacing.m),
+                pager.pageCount = doc.pageCount
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val targetWidthPx = with(LocalDensity.current) { min(maxWidth, 900.dp).roundToPx() }
+                    PageCurlBook(
+                        state = pager,
+                        paper = theme.paper,
+                        onCenterTap = { chrome = !chrome },
+                        modifier = Modifier.fillMaxSize(),
+                    ) { index ->
+                        val size = doc.pageSizes.getOrNull(index)
+                        val aspect = if (size != null && size.height > 0f) size.width / size.height else 0.707f
+                        val image = rememberPageImage(session, index, renderWidth(targetWidthPx, aspect))
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(theme.paper)
+                                .padding(horizontal = 12.dp, vertical = 16.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Row(
-                                Modifier.padding(horizontal = LeafSpacing.l, vertical = LeafSpacing.xs),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(LeafSpacing.m),
-                            ) {
-                                Text(
-                                    "Book Mode · Page ${pagerState.currentPage + 1} / ${doc.pageCount}",
-                                    style = MaterialTheme.typography.labelLarge,
+                            if (image != null) {
+                                Image(
+                                    bitmap = image,
+                                    contentDescription = "Page ${index + 1}",
+                                    contentScale = ContentScale.Fit,
+                                    filterQuality = FilterQuality.Medium,
+                                    colorFilter = when (theme) {
+                                        ReaderTheme.Night -> NIGHT_PAGE_FILTER
+                                        ReaderTheme.Sepia -> SEPIA_FILTER
+                                        ReaderTheme.Light -> null
+                                    },
+                                    modifier = Modifier.aspectRatio(aspect, matchHeightConstraintsFirst = true),
                                 )
-                                IconButton(onClick = { scrollFallback = true }) {
-                                    Icon(Icons.Rounded.ViewDay, contentDescription = "Switch to scroll PDF mode")
-                                }
+                            } else {
+                                CircularProgressIndicator()
                             }
+                            Text(
+                                "${index + 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = theme.ink.copy(alpha = 0.4f),
+                                modifier = Modifier.align(Alignment.BottomCenter),
+                            )
                         }
                     }
+                    ReaderChrome(
+                        visible = chrome,
+                        title = window.doc.name.substringBeforeLast('.'),
+                        subtitle = "",
+                        page = pager.page,
+                        pageCount = doc.pageCount,
+                        theme = theme,
+                        onSeek = { pager.jumpTo(it) },
+                        onTheme = { t ->
+                            data.setNightPages(t == ReaderTheme.Night)
+                            if (t != ReaderTheme.Night) data.setSepiaPages(t == ReaderTheme.Sepia)
+                        },
+                        onScrollMode = {
+                            chrome = false
+                            ui.readerScroll.add(window.id)
+                        },
+                    )
                 }
             }
         }

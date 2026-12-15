@@ -100,8 +100,13 @@ internal class PdfSession(
         val doc = (load as? Load.Ready)?.doc ?: return null
         val bitmap = try {
             doc.render(index, width)
-        } catch (e: IllegalStateException) {
-            return null // closed while this page was queued
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return null // closed while queued, or a damaged page: leave it blank rather than crash
+        } catch (e: OutOfMemoryError) {
+            pages.evictAll()
+            return null
         }
         pages.put(key(index, width), bitmap)
         return bitmap.asImageBitmap()
@@ -113,7 +118,9 @@ internal class PdfSession(
         val doc = (load as? Load.Ready)?.doc ?: return emptyList()
         return try {
             doc.search(index, query)
-        } catch (e: IllegalStateException) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
             emptyList()
         }
     }

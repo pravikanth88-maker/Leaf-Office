@@ -68,7 +68,8 @@ fun LeafApp(incomingUri: Uri?, onIncomingHandled: () -> Unit) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = LeafSpacing.l),
+                // Phones have an 80 dp bottom nav: float above it so its middle item stays reachable.
+                .padding(bottom = if (maxWidth < 600.dp) 80.dp + LeafSpacing.s else LeafSpacing.l),
         ) {
             WorkspaceDock(
                 windows = ws.windows,

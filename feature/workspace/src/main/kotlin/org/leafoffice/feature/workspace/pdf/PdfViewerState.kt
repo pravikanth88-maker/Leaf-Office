@@ -48,10 +48,40 @@ internal class PdfViewerState {
 
     var thumbnailsOpen by mutableStateOf(false)
     var searchOpen by mutableStateOf(false)
-    var twoPageMode by mutableStateOf(false)
     var activeTool by mutableStateOf(PdfTool.None)
     val strokes = mutableStateListOf<PdfStroke>()
     val notes = mutableStateListOf<PdfNote>()
+
+    /** Order markup was added in (true = stroke), so undo removes the newest of either kind. */
+    private val markupOrder = ArrayList<Boolean>()
+
+    /** Markup added since the last saved copy. */
+    var markupDirty by mutableStateOf(false)
+        private set
+    var exporting by mutableStateOf(false)
+
+    val hasMarkup: Boolean get() = markupDirty && (strokes.isNotEmpty() || notes.isNotEmpty())
+
+    fun addStroke(stroke: PdfStroke) {
+        strokes.add(stroke)
+        markupOrder.add(true)
+        markupDirty = true
+    }
+
+    fun addNote(note: PdfNote) {
+        notes.add(note)
+        markupOrder.add(false)
+        markupDirty = true
+    }
+
+    fun markupSaved() {
+        markupDirty = false
+    }
+
+    fun toggleTool(tool: PdfTool) {
+        activeTool = if (activeTool == tool) PdfTool.None else tool
+        if (activeTool != PdfTool.None) searchOpen = false
+    }
     var pendingNote by mutableStateOf<Pair<Int, Offset>?>(null)
     var query by mutableStateOf("")
     val matches = mutableStateListOf<PdfMatch>()
@@ -126,9 +156,14 @@ internal class PdfViewerState {
         list.animateScrollBy(top - scrollTop(l), tween(380))
     }
 
+    val canUndoAnnotation: Boolean get() = strokes.isNotEmpty() || notes.isNotEmpty()
+
     fun undoAnnotation() {
-        if (strokes.isNotEmpty()) strokes.removeAt(strokes.lastIndex)
+        val stroke = markupOrder.removeLastOrNull() ?: (strokes.isNotEmpty())
+        if (stroke && strokes.isNotEmpty()) strokes.removeAt(strokes.lastIndex)
         else if (notes.isNotEmpty()) notes.removeAt(notes.lastIndex)
+        else if (strokes.isNotEmpty()) strokes.removeAt(strokes.lastIndex)
+        markupDirty = strokes.isNotEmpty() || notes.isNotEmpty()
     }
 
     fun closeSearch() {

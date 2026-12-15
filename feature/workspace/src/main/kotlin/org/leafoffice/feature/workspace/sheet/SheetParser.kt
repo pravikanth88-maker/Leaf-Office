@@ -3,8 +3,10 @@ package org.leafoffice.feature.workspace.sheet
 import org.xml.sax.Attributes
 import org.xml.sax.helpers.DefaultHandler
 import java.io.ByteArrayInputStream
-import java.util.zip.ZipInputStream
 import javax.xml.parsers.SAXParserFactory
+import org.leafoffice.core.data.SafeZip
+
+internal data class ParsedWorkbook(val sheets: List<SheetTable>, val lossless: Boolean)
 
 data class SheetTable(
     val name: String,
@@ -67,26 +69,29 @@ internal object SheetParser {
         return listOf(SheetTable(sheetName, rows))
     }
 
-    fun parseZipSpreadsheet(bytes: ByteArray): List<SheetTable> {
-        val entries = mutableMapOf<String, ByteArray>()
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory && (entry.name.endsWith(".xml", ignoreCase = true) || entry.name == "mimetype")) {
-                    entries[entry.name] = zis.readBytes()
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
-            }
-        }
-        return when {
+    fun parseZipSpreadsheet(bytes: ByteArray): List<SheetTable> = parseWorkbook(bytes).sheets
+
+    /**
+     * Reads an .xlsx or .ods workbook. [ParsedWorkbook.lossless] is true only for workbooks Leaf
+     * Office wrote itself (nothing but cell values and formulas), which are safe to overwrite.
+     */
+    fun parseWorkbook(bytes: ByteArray): ParsedWorkbook {
+        val names = SafeZip.entryNames(bytes)
+        val entries = SafeZip.readEntries(bytes) { it.endsWith(".xml", ignoreCase = true) }
+        val lossless = names.isNotEmpty() && names.all(::isLeafXlsxPart)
+        val sheets = when {
             entries.containsKey("content.xml") -> parseOds(entries["content.xml"]!!)
-            entries.keys.any { it.startsWith("xl/worksheets/") } -> parseXlsx(entries)
+            entries.keys.any { it.startsWith("xl/worksheets/") } -> parseXlsx(entries, keepFormulas = lossless)
             else -> emptyList()
         }
+        return ParsedWorkbook(sheets, lossless && sheets.isNotEmpty())
     }
 
-    private fun detectDelimiter(text: String): Char {
+    private fun isLeafXlsxPart(name: String): Boolean =
+        name == "[Content_Types].xml" || name == "_rels/.rels" || name == "xl/workbook.xml" ||
+            name == "xl/_rels/workbook.xml.rels" || Regex("xl/worksheets/sheet\\d+\\.xml").matches(name)
+
+    fun detectDelimiter(text: String): Char {
         val firstLine = text.lineSequence().firstOrNull().orEmpty()
         val tabs = firstLine.count { it == '\t' }
         val commas = firstLine.count { it == ',' }
@@ -98,7 +103,7 @@ internal object SheetParser {
         }
     }
 
-    private fun parseXlsx(entries: Map<String, ByteArray>): List<SheetTable> {
+    private fun parseXlsx(entries: Map<String, ByteArray>, keepFormulas: Boolean): List<SheetTable> {
         val sharedStrings = entries["xl/sharedStrings.xml"]?.let(::parseSharedStrings) ?: emptyList()
         val sheetNames = entries["xl/workbook.xml"]?.let(::parseWorkbookSheetNames) ?: emptyList()
         val sheetPaths = entries.keys
@@ -107,7 +112,7 @@ internal object SheetParser {
 
         return sheetPaths.mapIndexed { index, path ->
             val name = sheetNames.getOrNull(index) ?: "Sheet ${index + 1}"
-            val rows = parseXlsxWorksheet(entries[path]!!, sharedStrings)
+            val rows = parseXlsxWorksheet(entries[path]!!, sharedStrings, keepFormulas)
             SheetTable(name, rows)
         }
     }
@@ -158,7 +163,7 @@ internal object SheetParser {
         return names
     }
 
-    private fun parseXlsxWorksheet(xmlBytes: ByteArray, sharedStrings: List<String>): List<List<String>> {
+    private fun parseXlsxWorksheet(xmlBytes: ByteArray, sharedStrings: List<String>, keepFormulas: Boolean): List<List<String>> {
         val rows = mutableListOf<List<String>>()
         parseXml(xmlBytes, object : DefaultHandler() {
             private var currentRow = mutableListOf<String>()
@@ -166,7 +171,9 @@ internal object SheetParser {
             private var cellColIndex = -1
             private var inValue = false
             private var inInlineT = false
+            private var inFormula = false
             private val textBuf = StringBuilder()
+            private val formulaBuf = StringBuilder()
 
             override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
                 when (qName.substringAfter(':')) {
@@ -176,25 +183,32 @@ internal object SheetParser {
                         val ref = attributes.getValue("r")
                         cellColIndex = ref?.let(::columnIndexFromRef) ?: currentRow.size
                         textBuf.setLength(0)
+                        formulaBuf.setLength(0)
                     }
                     "v" -> inValue = true
+                    "f" -> inFormula = keepFormulas
                     "t" -> if (cellType == "inlineStr") inInlineT = true
                 }
             }
 
             override fun characters(ch: CharArray, start: Int, length: Int) {
-                if (inValue || inInlineT) textBuf.appendRange(ch, start, start + length)
+                when {
+                    inFormula -> formulaBuf.appendRange(ch, start, start + length)
+                    inValue || inInlineT -> textBuf.appendRange(ch, start, start + length)
+                }
             }
 
             override fun endElement(uri: String?, localName: String?, qName: String) {
                 when (qName.substringAfter(':')) {
                     "v" -> inValue = false
+                    "f" -> inFormula = false
                     "t" -> inInlineT = false
                     "c" -> {
                         val raw = textBuf.toString()
-                        val value = when (cellType) {
-                            "s" -> raw.toIntOrNull()?.let { sharedStrings.getOrNull(it) }.orEmpty()
-                            "b" -> if (raw == "1") "TRUE" else "FALSE"
+                        val value = when {
+                            formulaBuf.isNotEmpty() -> "=$formulaBuf"
+                            cellType == "s" -> raw.toIntOrNull()?.let { sharedStrings.getOrNull(it) }.orEmpty()
+                            cellType == "b" -> if (raw == "1") "TRUE" else "FALSE"
                             else -> raw
                         }
                         if (cellColIndex >= 0) {
@@ -287,8 +301,17 @@ internal object SheetParser {
         return (col - 1).coerceAtLeast(0)
     }
 
-    private fun parseXml(bytes: ByteArray, handler: DefaultHandler) {
-        val factory = SAXParserFactory.newInstance().apply { isNamespaceAware = false }
-        factory.newSAXParser().parse(ByteArrayInputStream(bytes), handler)
+    private fun parseXml(bytes: ByteArray, handler: DefaultHandler) = parseUntrustedXml(bytes, handler)
+}
+
+/** SAX parsing of XML from user files, with external entities switched off. */
+internal fun parseUntrustedXml(bytes: ByteArray, handler: DefaultHandler) {
+    val factory = SAXParserFactory.newInstance().apply { isNamespaceAware = false }
+    for (feature in listOf(
+        "http://xml.org/sax/features/external-general-entities",
+        "http://xml.org/sax/features/external-parameter-entities",
+    )) {
+        runCatching { factory.setFeature(feature, false) }
     }
+    factory.newSAXParser().parse(ByteArrayInputStream(bytes), handler)
 }

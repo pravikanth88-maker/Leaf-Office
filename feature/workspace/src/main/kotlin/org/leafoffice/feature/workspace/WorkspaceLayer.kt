@@ -40,6 +40,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,10 +65,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.leafoffice.core.data.LeafData
 import kotlinx.coroutines.launch
-import org.leafoffice.core.model.FileKind
+import androidx.compose.runtime.CompositionLocalProvider
+import org.leafoffice.feature.workspace.doc.WordSession
+import org.leafoffice.feature.workspace.editor.EditorSession
+import org.leafoffice.feature.workspace.editor.FileRequest
+import org.leafoffice.feature.workspace.epub.EpubSession
 import org.leafoffice.feature.workspace.pdf.OpenDocuments
-import org.leafoffice.feature.workspace.pdf.PdfTool
+import org.leafoffice.feature.workspace.reader.BookPager
 import org.leafoffice.feature.workspace.pdf.PdfViewerState
+import org.leafoffice.feature.workspace.sheet.SheetSession
+import org.leafoffice.feature.workspace.text.TextSession
 import org.leafoffice.core.designsystem.effect.burnAway
 import org.leafoffice.core.designsystem.effect.rememberReducedMotion
 import org.leafoffice.core.designsystem.theme.LeafMotion
@@ -76,7 +83,6 @@ internal const val MIN_ZOOM = 0.5f
 internal const val MAX_ZOOM = 3f
 private const val BURN_WINDOW_MS = 1400
 private const val BURN_TAB_MS = 1100
-private const val ZOOM_STEP = 1.25f
 
 /** UI-only workspace state: animations in flight and per-tab view settings. */
 @Stable
@@ -91,6 +97,8 @@ internal class WorkspaceUi {
 
     /** Reader preference: PDF pages shown light-on-dark. */
     var nightPages by mutableStateOf(false)
+    var sepiaPages by mutableStateOf(false)
+    var readerFontScale by mutableStateOf(1f)
 
     fun zoomOf(id: Long): Float = zoom[id] ?: 1f
 
@@ -104,16 +112,52 @@ internal class WorkspaceUi {
     fun pdfViewer(id: Long): PdfViewerState = pdfViewers.getOrPut(id) { PdfViewerState() }
     fun pdfViewerOrNull(id: Long): PdfViewerState? = pdfViewers[id]
 
-    /** Forgets view settings of closed tabs. */
+    /** Editable documents, kept here so edits survive minimize, tab switches and split view. */
+    private val editors = mutableStateMapOf<Long, EditorSession>()
+    private val epubs = HashMap<Long, EpubSession>()
+
+    /** Page and turn state of book-mode PDFs, per tab. */
+    private val bookPagers = HashMap<Long, BookPager>()
+    fun bookPager(id: Long): BookPager = bookPagers.getOrPut(id) { BookPager() }
+
+    /** Book-mode PDFs the reader switched to continuous scrolling. */
+    val readerScroll = mutableStateSetOf<Long>()
+
+    fun word(window: DocWindow): WordSession = editors.getOrPut(window.id) { WordSession(window.id, window.doc) } as WordSession
+    fun sheet(window: DocWindow): SheetSession = editors.getOrPut(window.id) { SheetSession(window.id, window.doc) } as SheetSession
+    fun text(window: DocWindow): TextSession = editors.getOrPut(window.id) { TextSession(window.id, window.doc) } as TextSession
+    fun epub(window: DocWindow): EpubSession = epubs.getOrPut(window.id) { EpubSession() }
+    fun editor(id: Long): EditorSession? = editors[id]
+
+    /** A system "create file" dialog waiting to be shown. */
+    var fileRequest by mutableStateOf<FileRequest?>(null)
+
+    /** The request the system dialog is open for, matched with its result. */
+    var launchedRequest: FileRequest? = null
+
+    /** A close the user is being asked about, because it would throw away unsaved work. */
+    var pendingClose by mutableStateOf<PendingClose?>(null)
+
+    /** True when closing tab [id] would lose edits or PDF markup. */
+    fun hasUnsavedWork(id: Long): Boolean =
+        editors[id]?.dirty == true || pdfViewers[id]?.hasMarkup == true
+
+    /** Forgets view settings and editors of closed tabs. */
     fun retain(ids: Set<Long>) {
         zoom.keys.retainAll(ids)
         pdfViewers.keys.retainAll(ids)
+        editors.keys.retainAll(ids)
+        epubs.keys.retainAll(ids)
+        bookPagers.keys.retainAll(ids)
+        readerScroll.retainAll(ids)
     }
 
     fun isTabBurning(id: Long): Boolean = closing?.let { it.id == id && !it.wholeWindow } == true
 }
 
 internal data class Closing(val id: Long, val wholeWindow: Boolean)
+
+internal data class PendingClose(val id: Long, val origin: Offset)
 
 internal class WorkspaceActions(
     val activate: (Long) -> Unit,
@@ -122,7 +166,9 @@ internal class WorkspaceActions(
     val close: (id: Long, origin: Offset) -> Unit,
     val minimize: () -> Unit,
     val toggleMaximize: () -> Unit,
-    val command: (String) -> Unit,
+    val command: (id: Long, cmd: Cmd) -> Unit,
+    val cmdState: (id: Long) -> CmdState,
+    val hasUnsavedWork: (Long) -> Boolean,
 )
 
 /**
@@ -163,6 +209,8 @@ fun WorkspaceLayer(
     // Reader mode is remembered between launches.
     val data = LeafData.get(LocalContext.current)
     LaunchedEffect(data) { data.nightPages.collect { ui.nightPages = it } }
+    LaunchedEffect(data) { data.sepiaPages.collect { ui.sepiaPages = it } }
+    LaunchedEffect(data) { data.readerFontScale.collect { ui.readerFontScale = it } }
     // Closed tabs release their files and view settings.
     val docs: OpenDocuments = viewModel()
     LaunchedEffect(state.windows) {
@@ -183,6 +231,23 @@ fun WorkspaceLayer(
     val present by remember { derivedStateOf { presence.value > 0.001f } }
     if (state.windows.isEmpty() || (!present && !state.visible)) return
 
+    val context = LocalContext.current
+    val currentOnClose by rememberUpdatedState(onClose)
+    val commander = remember(ui) {
+        WorkspaceCommander(
+            ui = ui,
+            context = context.applicationContext,
+            data = data,
+            scope = scope,
+            snackbar = snackbar,
+            windows = { currentState.windows },
+            forceClose = { id -> currentOnClose(id) },
+        )
+    }
+    FileRequestHost(ui, commander) {
+        scope.launch { snackbar.showSnackbar("No app on this device can create files.") }
+    }
+
     val actions = remember(onActivate, onToggleSplit, onCloseSplit, onClose, onMinimize, onToggleMaximize, reducedMotion) {
         WorkspaceActions(
             activate = onActivate,
@@ -191,6 +256,11 @@ fun WorkspaceLayer(
             close = close@{ id, origin ->
                 val s = currentState
                 if (ui.closing != null) return@close
+                // Unsaved work: ask first. The dialog's Discard comes back through performClose.
+                if (ui.hasUnsavedWork(id)) {
+                    ui.pendingClose = PendingClose(id, origin)
+                    return@close
+                }
                 if (id != s.activeId || reducedMotion) {
                     onClose(id)
                     return@close
@@ -209,39 +279,17 @@ fun WorkspaceLayer(
             },
             minimize = onMinimize,
             toggleMaximize = onToggleMaximize,
-            command = { label ->
-                val active = currentState.active
-                when {
-                    active != null && label == "Zoom in" -> ui.setZoom(active.id, ui.zoomOf(active.id) * ZOOM_STEP)
-                    active != null && label == "Zoom out" -> ui.setZoom(active.id, ui.zoomOf(active.id) / ZOOM_STEP)
-                    active?.doc?.kind == FileKind.Pdf && label == "Night mode" -> data.setNightPages(!ui.nightPages)
-                    active?.doc?.kind == FileKind.Pdf && label == "Search" -> ui.pdfViewer(active.id).searchOpen = true
-                    active?.doc?.kind == FileKind.Pdf && label == "Thumbnails" -> ui.pdfViewer(active.id).apply {
-                        thumbnailsOpen = !thumbnailsOpen
-                    }
-                    active?.doc?.kind == FileKind.Pdf && label == "Two pages" -> ui.pdfViewer(active.id).apply {
-                        twoPageMode = !twoPageMode
-                    }
-                    active?.doc?.kind == FileKind.Pdf && label == "Highlight" -> ui.pdfViewer(active.id).apply {
-                        activeTool = if (activeTool == PdfTool.Highlight) PdfTool.None else PdfTool.Highlight
-                    }
-                    active?.doc?.kind == FileKind.Pdf && label == "Draw" -> ui.pdfViewer(active.id).apply {
-                        activeTool = if (activeTool == PdfTool.Draw) PdfTool.None else PdfTool.Draw
-                    }
-                    active?.doc?.kind == FileKind.Pdf && label == "Note" -> ui.pdfViewer(active.id).apply {
-                        activeTool = if (activeTool == PdfTool.Note) PdfTool.None else PdfTool.Note
-                    }
-                    active?.doc?.kind == FileKind.Pdf && (label == "Sign" || label == "Signature") -> ui.pdfViewer(active.id).apply {
-                        activeTool = if (activeTool == PdfTool.Sign) PdfTool.None else PdfTool.Sign
-                    }
-                    active?.doc?.kind == FileKind.Pdf && label == "Undo" -> ui.pdfViewer(active.id).undoAnnotation()
-                    else -> scope.launch {
-                        snackbar.currentSnackbarData?.dismiss()
-                        snackbar.showSnackbar("$label is coming in a later version.")
-                    }
-                }
-            },
+            command = commander::run,
+            cmdState = commander::state,
+            hasUnsavedWork = ui::hasUnsavedWork,
         )
+    }
+
+    ClosePrompt(ui, commander, state.windows) { pending ->
+        // Discard: forget the edits first so the close goes straight through.
+        ui.editor(pending.id)?.dirty = false
+        ui.pdfViewerOrNull(pending.id)?.markupSaved()
+        actions.close(pending.id, pending.origin)
     }
 
     val cornerPx = with(LocalDensity.current) { 28.dp.toPx() }
@@ -255,7 +303,10 @@ fun WorkspaceLayer(
             ),
     ) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxSize()) {
-            if (maxWidth >= 840.dp) TabletSuite(state, ui, actions) else PhoneWorkspace(state, ui, actions)
+            CompositionLocalProvider(LocalWorkspaceCommands provides actions.command) {
+                // Same breakpoint as Home, so a tablet in portrait gets the tablet suite on both screens.
+                if (maxWidth >= 600.dp) TabletSuite(state, ui, actions) else PhoneWorkspace(state, ui, actions)
+            }
         }
         SnackbarHost(
             snackbar,
@@ -322,13 +373,16 @@ internal fun DocumentStage(state: WorkspaceState, ui: WorkspaceUi, modifier: Mod
                         }
                     }
                 }
-                DocumentView(
-                    splitPane,
-                    ui,
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                )
+                // The ribbon acts on the active document, so the second pane keeps its own toolbar.
+                CompositionLocalProvider(LocalRibbonVisible provides false) {
+                    DocumentView(
+                        splitPane,
+                        ui,
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                }
             }
         } else {
             // While a tab burns, the tab that replaces it is already underneath.

@@ -109,6 +109,8 @@ internal fun HomeDashboardContent(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
+        // Tall enough for the cards behind the front one to fan out, as on tablets.
+        val phoneStackHeight = (maxHeight * 0.5f).coerceIn(300.dp, 430.dp)
         val margin = if (wide) LeafSpacing.pageExpanded else LeafSpacing.pageCompact
 
         Column(
@@ -200,7 +202,7 @@ internal fun HomeDashboardContent(
                         onAddFile = onAddFile,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(270.dp),
+                            .height(phoneStackHeight),
                     )
                     Spacer(Modifier.height(LeafSpacing.m))
                     DownloadsHeader(

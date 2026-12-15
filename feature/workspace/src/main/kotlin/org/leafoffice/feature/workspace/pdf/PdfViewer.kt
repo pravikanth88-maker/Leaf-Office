@@ -89,7 +89,11 @@ import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.core.pdf.PdfDocument
 import org.leafoffice.core.pdf.PdfMatch
 import org.leafoffice.core.pdf.PdfOpenException
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateListOf
+import org.leafoffice.feature.workspace.Cmd
 import org.leafoffice.feature.workspace.DocWindow
+import org.leafoffice.feature.workspace.LocalWorkspaceCommands
 import org.leafoffice.feature.workspace.WorkspaceUi
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -135,8 +139,12 @@ private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: Worksp
 
     SearchRunner(doc, session, viewer)
     // Back closes an open panel before it minimizes the window.
-    BackHandler(enabled = viewer.searchOpen || viewer.thumbnailsOpen) {
-        if (viewer.searchOpen) viewer.closeSearch() else viewer.thumbnailsOpen = false
+    BackHandler(enabled = viewer.searchOpen || viewer.thumbnailsOpen || viewer.activeTool != PdfTool.None) {
+        when {
+            viewer.searchOpen -> viewer.closeSearch()
+            viewer.activeTool != PdfTool.None -> viewer.activeTool = PdfTool.None
+            else -> viewer.thumbnailsOpen = false
+        }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -191,12 +199,12 @@ private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: Worksp
             SearchBar(viewer, session.canSearch)
         }
         AnimatedVisibility(
-            viewer.activeTool != PdfTool.None && !viewer.searchOpen,
+            (viewer.activeTool != PdfTool.None || viewer.hasMarkup || viewer.exporting) && !viewer.searchOpen,
             enter = slideInVertically(LeafMotion.emphasized()) { -it } + fadeIn(LeafMotion.standard()),
             exit = slideOutVertically(LeafMotion.standard()) { -it } + fadeOut(LeafMotion.quick()),
             modifier = Modifier.align(Alignment.TopCenter).padding(top = LeafSpacing.s),
         ) {
-            AnnotationToolBar(viewer)
+            AnnotationToolBar(viewer, id)
         }
         viewer.pendingNote?.let { (pageIdx, at) ->
             var noteText by remember(pageIdx, at) { mutableStateOf("") }
@@ -213,7 +221,7 @@ private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: Worksp
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        if (noteText.isNotBlank()) viewer.notes.add(PdfNote(pageIdx, at, noteText.trim()))
+                        if (noteText.isNotBlank()) viewer.addNote(PdfNote(pageIdx, at, noteText.trim()))
                         viewer.pendingNote = null
                     }) { Text("Save") }
                 },
@@ -345,7 +353,7 @@ private fun PdfPage(
     modifier: Modifier,
 ) {
     val image = rememberPageImage(session, index, renderWidth(widthPx, aspect))
-    var activePoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    val activePoints = remember { mutableStateListOf<Offset>() }
     val pageStrokes = viewer.strokes.filter { it.page == index }
     val pageNotes = viewer.notes.filter { it.page == index }
     val tool = viewer.activeTool
@@ -374,7 +382,8 @@ private fun PdfPage(
                                     (start.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
                                     (start.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f),
                                 )
-                                activePoints = listOf(norm)
+                                activePoints.clear()
+                                activePoints.add(norm)
                             },
                             onDrag = { change, _ ->
                                 change.consume()
@@ -382,17 +391,17 @@ private fun PdfPage(
                                     (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
                                     (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f),
                                 )
-                                activePoints = activePoints + norm
+                                activePoints.add(norm)
                             },
                             onDragEnd = {
                                 if (activePoints.size >= 2) {
-                                    viewer.strokes.add(
-                                        PdfStroke(index, activePoints, isHighlight = tool == PdfTool.Highlight),
+                                    viewer.addStroke(
+                                        PdfStroke(index, activePoints.toList(), isHighlight = tool == PdfTool.Highlight),
                                     )
                                 }
-                                activePoints = emptyList()
+                                activePoints.clear()
                             },
-                            onDragCancel = { activePoints = emptyList() },
+                            onDragCancel = { activePoints.clear() },
                         )
                     }
                 } else Modifier,
@@ -486,15 +495,16 @@ internal fun renderWidth(widthPx: Int, aspect: Float): Int {
     return min(bucket, maxByPixels).coerceAtLeast(64)
 }
 
-/** "3 / 12", shown while scrolling and for a moment after. */
+/** The markup pill: what the tool does, undo, saving a copy with the markup, and done. */
 @Composable
-private fun AnnotationToolBar(viewer: PdfViewerState) {
+private fun AnnotationToolBar(viewer: PdfViewerState, id: Long) {
+    val command = LocalWorkspaceCommands.current
     val label = when (viewer.activeTool) {
         PdfTool.Highlight -> "Highlight: drag over text"
-        PdfTool.Draw -> "Draw: drag on page"
-        PdfTool.Sign -> "Sign: draw signature"
-        PdfTool.Note -> "Note: tap anywhere on page"
-        PdfTool.None -> ""
+        PdfTool.Draw -> "Pen: drag on the page"
+        PdfTool.Sign -> "Sign: draw your signature"
+        PdfTool.Note -> "Note: tap where it goes"
+        PdfTool.None -> "Markup isn't saved yet"
     }
     Surface(
         shape = RoundedCornerShape(50),
@@ -507,17 +517,32 @@ private fun AnnotationToolBar(viewer: PdfViewerState) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(label, style = MaterialTheme.typography.labelMedium)
-            if (viewer.strokes.isNotEmpty() || viewer.notes.isNotEmpty()) {
+            if (viewer.canUndoAnnotation) {
                 TextButton(onClick = { viewer.undoAnnotation() }) {
                     Text("Undo", color = MaterialTheme.colorScheme.inversePrimary)
                 }
             }
-            TextButton(onClick = { viewer.activeTool = PdfTool.None }) {
-                Text("Done", color = MaterialTheme.colorScheme.inversePrimary)
+            if (viewer.exporting) {
+                CircularProgressIndicator(
+                    Modifier.padding(horizontal = LeafSpacing.m).size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.inversePrimary,
+                )
+            } else if (viewer.hasMarkup) {
+                TextButton(onClick = { command(id, Cmd.SaveMarkup) }) {
+                    Text("Save copy", color = MaterialTheme.colorScheme.inversePrimary)
+                }
+            }
+            if (viewer.activeTool != PdfTool.None) {
+                TextButton(onClick = { viewer.activeTool = PdfTool.None }) {
+                    Text("Done", color = MaterialTheme.colorScheme.inversePrimary)
+                }
             }
         }
     }
 }
+
+/** "3 / 12", shown while scrolling and for a moment after. */
 
 @Composable
 private fun PageIndicator(viewer: PdfViewerState, pageCount: Int, modifier: Modifier) {
@@ -555,7 +580,7 @@ private fun PdfProblem(reason: PdfOpenException.Reason) {
         PdfOpenException.Reason.Encrypted -> Triple(
             Icons.Outlined.Lock,
             "This PDF is password-protected",
-            "Opening protected PDFs is coming in a later version.",
+            "Leaf Office can't open password-protected PDFs. Remove the password in another app, then open it here.",
         )
         PdfOpenException.Reason.Damaged -> Triple(
             Icons.Outlined.ErrorOutline,

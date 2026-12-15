@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -138,6 +139,9 @@ private fun CompactDockPill(
     onExpand: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
+    // On a phone the pill must fit the screen with the task-switcher cube still showing.
+    val narrow = LocalConfiguration.current.screenWidthDp < 600
+    val maxBadges = if (narrow) 3 else MAX_DOCK_ITEMS
     val pillInteraction = remember { MutableInteractionSource() }
     val elevation by pressElevation(pillInteraction, resting = 12.dp, pressed = 6.dp)
     Surface(
@@ -167,10 +171,10 @@ private fun CompactDockPill(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .widthIn(max = 160.dp)
+                    .widthIn(max = if (narrow) 110.dp else 160.dp)
                     .padding(end = LeafSpacing.xs),
             )
-            windows.takeLast(MAX_DOCK_ITEMS).forEach { window ->
+            windows.takeLast(maxBadges).forEach { window ->
                 key(window.id) {
                     val interaction = remember { MutableInteractionSource() }
                     Box(

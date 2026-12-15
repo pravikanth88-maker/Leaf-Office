@@ -2,40 +2,48 @@ package org.leafoffice.feature.workspace.doc
 
 import org.xml.sax.Attributes
 import org.xml.sax.helpers.DefaultHandler
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
-import javax.xml.parsers.SAXParserFactory
+import org.leafoffice.core.data.SafeZip
 
 internal data class DocParagraph(
     val text: String,
     val isHeading: Boolean = false,
 )
 
+internal data class ParsedDoc(
+    val paragraphs: List<DocParagraph>,
+    /**
+     * True when the file holds nothing beyond what [DocxCodec.toDocxBytes] writes (a document Leaf
+     * Office created), so writing it back loses nothing and Save may overwrite it in place.
+     */
+    val lossless: Boolean,
+)
+
 /**
  * Pure-JVM reader/writer for Word (.docx) and OpenDocument Text (.odt) files.
+ *
+ * Only paragraph text and headings are kept. Saving therefore never overwrites a document that
+ * had more than that (formatting, images, tables); see [ParsedDoc.lossless].
  */
 internal object DocxCodec {
 
-    fun parse(bytes: ByteArray): List<DocParagraph> {
-        val entries = mutableMapOf<String, ByteArray>()
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory && entry.name.endsWith(".xml", ignoreCase = true)) {
-                    entries[entry.name] = zis.readBytes()
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
-            }
-        }
-        return when {
+    /** The parts [toDocxBytes] writes. */
+    private val LEAF_DOCX_PARTS = setOf("[Content_Types].xml", "_rels/.rels", "word/document.xml")
+
+    fun parse(bytes: ByteArray): List<DocParagraph> = parseDocument(bytes).paragraphs
+
+    fun parseDocument(bytes: ByteArray): ParsedDoc {
+        val names = SafeZip.entryNames(bytes)
+        val entries = SafeZip.readEntries(bytes) { it == "word/document.xml" || it == "content.xml" }
+        val paragraphs = when {
             entries.containsKey("word/document.xml") -> parseDocxXml(entries["word/document.xml"]!!)
             entries.containsKey("content.xml") -> parseOdtXml(entries["content.xml"]!!)
             else -> emptyList()
         }
+        val lossless = entries.containsKey("word/document.xml") && names.all { it in LEAF_DOCX_PARTS }
+        return ParsedDoc(paragraphs, lossless)
     }
 
     fun toDocxBytes(paragraphs: List<DocParagraph>): ByteArray {
@@ -162,10 +170,8 @@ internal object DocxCodec {
         return paragraphs
     }
 
-    private fun parseXml(bytes: ByteArray, handler: DefaultHandler) {
-        val factory = SAXParserFactory.newInstance().apply { isNamespaceAware = false }
-        factory.newSAXParser().parse(ByteArrayInputStream(bytes), handler)
-    }
+    private fun parseXml(bytes: ByteArray, handler: DefaultHandler) =
+        org.leafoffice.feature.workspace.sheet.parseUntrustedXml(bytes, handler)
 
     private fun escapeXml(s: String): String = buildString(s.length) {
         for (ch in s) {

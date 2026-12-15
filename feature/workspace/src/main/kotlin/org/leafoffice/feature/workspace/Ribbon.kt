@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,59 +21,35 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.FormatAlignLeft
-import androidx.compose.material.icons.automirrored.outlined.FormatAlignRight
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.automirrored.outlined.Redo
-import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.automirrored.outlined.WrapText
 import androidx.compose.material.icons.outlined.AddComment
-import androidx.compose.material.icons.outlined.AttachMoney
-import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.BorderAll
-import androidx.compose.material.icons.outlined.BorderColor
-import androidx.compose.material.icons.outlined.Calculate
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Draw
-import androidx.compose.material.icons.outlined.FilterList
-import androidx.compose.material.icons.outlined.FormatAlignCenter
-import androidx.compose.material.icons.outlined.FormatBold
-import androidx.compose.material.icons.outlined.FormatColorFill
-import androidx.compose.material.icons.outlined.FormatColorText
-import androidx.compose.material.icons.outlined.FormatItalic
-import androidx.compose.material.icons.outlined.FormatListNumbered
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FormatQuote
-import androidx.compose.material.icons.outlined.FormatUnderlined
-import androidx.compose.material.icons.outlined.Functions
+import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Highlight
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.InsertChart
-import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.automirrored.outlined.MergeType
-import androidx.compose.material.icons.outlined.Percent
-import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
-import androidx.compose.material.icons.automirrored.outlined.RotateRight
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.PostAdd
+import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.SaveAs
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.StayCurrentLandscape
-import androidx.compose.material.icons.outlined.StrikethroughS
-import androidx.compose.material.icons.outlined.TableChart
-import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Title
-import androidx.compose.material.icons.outlined.Today
-import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material.icons.outlined.ViewColumn
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -94,153 +71,130 @@ import androidx.compose.ui.unit.dp
 import org.leafoffice.core.designsystem.component.pressScale
 import org.leafoffice.core.designsystem.theme.LeafMotion
 import org.leafoffice.core.designsystem.theme.LeafSpacing
+import org.leafoffice.core.model.DocumentRef
 import org.leafoffice.core.model.FileKind
 
 @Immutable
-internal data class RibbonCommand(val label: String, val icon: ImageVector)
+internal data class CmdSpec(val label: String, val longLabel: String, val icon: ImageVector)
+
+/**
+ * Every command a document offers. Each one does something real: the ribbon, the phone command
+ * bar and the viewers' own toolbars all run them through the same handler in [WorkspaceLayer].
+ */
+internal enum class Cmd(val spec: CmdSpec) {
+    Undo(CmdSpec("Undo", "Undo", Icons.AutoMirrored.Outlined.Undo)),
+    Redo(CmdSpec("Redo", "Redo", Icons.AutoMirrored.Outlined.Redo)),
+    Heading(CmdSpec("Heading", "Heading", Icons.Outlined.Title)),
+    Bullet(CmdSpec("Bullet", "Bullet", Icons.AutoMirrored.Outlined.FormatListBulleted)),
+    Quote(CmdSpec("Quote", "Quote", Icons.Outlined.FormatQuote)),
+    EditToggle(CmdSpec("Edit", "Edit / read", Icons.Outlined.Edit)),
+    Save(CmdSpec("Save", "Save", Icons.Outlined.Save)),
+    SaveCopy(CmdSpec("Save copy", "Save a copy…", Icons.Outlined.SaveAs)),
+    ExportPdf(CmdSpec("PDF", "Export as PDF…", Icons.Outlined.PictureAsPdf)),
+    ExportText(CmdSpec("Text", "Export as text…", Icons.Outlined.Description)),
+    ExportCsv(CmdSpec("CSV", "Export sheet as CSV…", Icons.Outlined.GridOn)),
+    AddRow(CmdSpec("Row", "Insert row below", Icons.AutoMirrored.Outlined.PlaylistAdd)),
+    AddColumn(CmdSpec("Column", "Add column", Icons.Outlined.ViewColumn)),
+    AddSheet(CmdSpec("Sheet", "Add sheet", Icons.Outlined.PostAdd)),
+    SortAsc(CmdSpec("A → Z", "Sort column A → Z", Icons.Outlined.ArrowUpward)),
+    SortDesc(CmdSpec("Z → A", "Sort column Z → A", Icons.Outlined.ArrowDownward)),
+    ZoomIn(CmdSpec("Zoom in", "Zoom in", Icons.Outlined.ZoomIn)),
+    ZoomOut(CmdSpec("Zoom out", "Zoom out", Icons.Outlined.ZoomOut)),
+    Search(CmdSpec("Search", "Search", Icons.Outlined.Search)),
+    Thumbnails(CmdSpec("Pages", "Page thumbnails", Icons.Outlined.GridView)),
+    Highlight(CmdSpec("Highlight", "Highlight", Icons.Outlined.Highlight)),
+    Pen(CmdSpec("Pen", "Pen", Icons.Outlined.Gesture)),
+    Note(CmdSpec("Note", "Note", Icons.Outlined.AddComment)),
+    Signature(CmdSpec("Sign", "Signature", Icons.Outlined.Draw)),
+    UndoMarkup(CmdSpec("Undo", "Undo markup", Icons.AutoMirrored.Outlined.Undo)),
+    SaveMarkup(CmdSpec("Save copy", "Save a copy with markup…", Icons.Outlined.SaveAs)),
+    NightMode(CmdSpec("Night", "Night pages", Icons.Outlined.DarkMode)),
+    BookMode(CmdSpec("Book view", "Turn pages like a book", Icons.AutoMirrored.Outlined.MenuBook)),
+}
 
 @Immutable
-internal data class RibbonGroup(val title: String, val commands: List<RibbonCommand>)
+internal data class RibbonGroup(val title: String, val commands: List<Cmd>)
 
 @Immutable
 internal data class RibbonTab(val title: String, val groups: List<RibbonGroup>)
 
-private fun group(title: String, vararg commands: Pair<String, ImageVector>) =
-    RibbonGroup(title, commands.map { (label, icon) -> RibbonCommand(label, icon) })
+private fun group(title: String, vararg commands: Cmd) = RibbonGroup(title, commands.toList())
 
-private val history = group("History", "Undo" to Icons.AutoMirrored.Outlined.Undo, "Redo" to Icons.AutoMirrored.Outlined.Redo)
-private val clipboard = group(
-    "Clipboard",
-    "Paste" to Icons.Outlined.ContentPaste,
-    "Cut" to Icons.Outlined.ContentCut,
-    "Copy" to Icons.Outlined.ContentCopy,
-)
-private val zoom = group("Zoom", "Zoom in" to Icons.Outlined.ZoomIn, "Zoom out" to Icons.Outlined.ZoomOut)
+private val history = group("History", Cmd.Undo, Cmd.Redo)
+private val zoom = group("Zoom", Cmd.ZoomIn, Cmd.ZoomOut)
 
-/** The ribbon for each kind of file, modelled on what desktop office suites offer. */
-internal fun ribbonFor(kind: FileKind): List<RibbonTab> = when (kind) {
-    FileKind.Document -> listOf(
-        RibbonTab(
-            "Home",
-            listOf(
-                history,
-                clipboard,
-                group(
-                    "Font",
-                    "Bold" to Icons.Outlined.FormatBold,
-                    "Italic" to Icons.Outlined.FormatItalic,
-                    "Underline" to Icons.Outlined.FormatUnderlined,
-                    "Text colour" to Icons.Outlined.FormatColorText,
-                    "Highlight" to Icons.Outlined.BorderColor,
+/** The ribbon for a document: only commands that work for it. Empty for files we can't show. */
+internal fun ribbonFor(doc: DocumentRef, readerScroll: Boolean = false): List<RibbonTab> {
+    // Books read full-page; their own controls (tap the middle of a page) replace the ribbon.
+    if (isBook(doc, readerScroll)) return emptyList()
+    return when (doc.kind) {
+        FileKind.Document -> listOf(
+            RibbonTab(
+                "Home",
+                listOf(
+                    history,
+                    group("Paragraph", Cmd.Heading, Cmd.Bullet, Cmd.Quote),
+                    group("Mode", Cmd.EditToggle),
+                    group("File", Cmd.Save),
                 ),
-                group(
-                    "Paragraph",
-                    "Bullets" to Icons.AutoMirrored.Outlined.FormatListBulleted,
-                    "Numbering" to Icons.Outlined.FormatListNumbered,
-                    "Left" to Icons.AutoMirrored.Outlined.FormatAlignLeft,
-                    "Centre" to Icons.Outlined.FormatAlignCenter,
-                    "Right" to Icons.AutoMirrored.Outlined.FormatAlignRight,
-                ),
-                group("Styles", "Heading" to Icons.Outlined.Title, "Quote" to Icons.Outlined.FormatQuote),
             ),
-        ),
-        RibbonTab(
-            "Insert",
-            listOf(
-                group("Tables", "Table" to Icons.Outlined.TableChart),
-                group("Media", "Picture" to Icons.Outlined.Image, "Link" to Icons.Outlined.Link),
-                group("Comments", "Comment" to Icons.Outlined.AddComment),
-            ),
-        ),
-        RibbonTab(
-            "Layout",
-            listOf(group("Page", "Orientation" to Icons.Outlined.StayCurrentLandscape, "Columns" to Icons.Outlined.ViewColumn)),
-        ),
-        RibbonTab(
-            "Review",
-            listOf(group("Review", "Comment" to Icons.Outlined.AddComment, "Track changes" to Icons.Outlined.TrackChanges)),
-        ),
-        RibbonTab(
-            "View",
-            listOf(group("Views", "Read mode" to Icons.AutoMirrored.Outlined.MenuBook, "Dark page" to Icons.Outlined.DarkMode), zoom),
-        ),
-    )
+            RibbonTab("File", listOf(group("Save", Cmd.Save, Cmd.SaveCopy), group("Export", Cmd.ExportPdf, Cmd.ExportText))),
+            RibbonTab("View", listOf(zoom)),
+        )
 
-    FileKind.Spreadsheet -> listOf(
-        RibbonTab(
-            "Home",
+        FileKind.Spreadsheet -> {
+            val csv = doc.name.lowercase().let { it.endsWith(".csv") || it.endsWith(".tsv") }
             listOf(
-                history,
-                clipboard,
-                group(
-                    "Font",
-                    "Bold" to Icons.Outlined.FormatBold,
-                    "Italic" to Icons.Outlined.FormatItalic,
-                    "Fill" to Icons.Outlined.FormatColorFill,
-                    "Borders" to Icons.Outlined.BorderAll,
+                RibbonTab(
+                    "Home",
+                    listOf(
+                        history,
+                        if (csv) group("Cells", Cmd.AddRow, Cmd.AddColumn) else group("Cells", Cmd.AddRow, Cmd.AddColumn, Cmd.AddSheet),
+                        group("Sort", Cmd.SortAsc, Cmd.SortDesc),
+                        group("File", Cmd.Save),
+                    ),
                 ),
-                group(
-                    "Alignment",
-                    "Left" to Icons.AutoMirrored.Outlined.FormatAlignLeft,
-                    "Centre" to Icons.Outlined.FormatAlignCenter,
-                    "Wrap" to Icons.AutoMirrored.Outlined.WrapText,
+                RibbonTab(
+                    "File",
+                    listOfNotNull(group("Save", Cmd.Save, Cmd.SaveCopy), if (csv) null else group("Export", Cmd.ExportCsv)),
                 ),
-                group("Number", "Currency" to Icons.Outlined.AttachMoney, "Percent" to Icons.Outlined.Percent),
-                group("Cells", "Insert" to Icons.AutoMirrored.Outlined.PlaylistAdd, "Delete" to Icons.Outlined.Delete),
-            ),
-        ),
-        RibbonTab(
-            "Insert",
-            listOf(group("Insert", "Chart" to Icons.Outlined.InsertChart, "Table" to Icons.Outlined.TableChart, "Function" to Icons.Outlined.Functions)),
-        ),
-        RibbonTab(
-            "Formulas",
-            listOf(group("Formulas", "AutoSum" to Icons.Outlined.Functions, "Calculate" to Icons.Outlined.Calculate)),
-        ),
-        RibbonTab(
-            "Data",
-            listOf(group("Data", "Sort" to Icons.AutoMirrored.Outlined.Sort, "Filter" to Icons.Outlined.FilterList, "Freeze" to Icons.Outlined.GridOn)),
-        ),
-        RibbonTab("View", listOf(group("Show", "Gridlines" to Icons.Outlined.GridOn), zoom)),
-    )
+                RibbonTab("View", listOf(zoom)),
+            )
+        }
 
-    FileKind.Pdf -> listOf(
-        RibbonTab(
-            "Home",
+        FileKind.Text -> listOf(
+            RibbonTab("Home", listOf(history, group("Mode", Cmd.EditToggle), group("File", Cmd.Save, Cmd.SaveCopy))),
+            RibbonTab("View", listOf(zoom)),
+        )
+
+        FileKind.Pdf -> run {
             listOf(
-                group("View", "Two pages" to Icons.Outlined.AutoStories, "Thumbnails" to Icons.Outlined.GridView),
-                zoom,
-                group("Find", "Search" to Icons.Outlined.Search),
-            ),
-        ),
-        RibbonTab(
-            "Annotate",
-            listOf(
-                group(
+                RibbonTab("Home", listOf(group("Navigate", Cmd.Thumbnails, Cmd.Search), zoom)),
+                RibbonTab(
                     "Markup",
-                    "Highlight" to Icons.Outlined.Highlight,
-                    "Underline" to Icons.Outlined.FormatUnderlined,
-                    "Strike" to Icons.Outlined.StrikethroughS,
+                    listOf(
+                        group("Draw", Cmd.Highlight, Cmd.Pen, Cmd.Note, Cmd.Signature),
+                        group("Edit", Cmd.UndoMarkup),
+                        group("Keep", Cmd.SaveMarkup),
+                    ),
                 ),
-                group("Notes", "Note" to Icons.Outlined.AddComment, "Pen" to Icons.Outlined.Draw),
-            ),
-        ),
-        RibbonTab(
-            "Pages",
-            listOf(group("Organise", "Rotate" to Icons.AutoMirrored.Outlined.RotateRight, "Extract" to Icons.Outlined.ContentCut, "Merge" to Icons.AutoMirrored.Outlined.MergeType)),
-        ),
-        RibbonTab(
-            "Fill & Sign",
-            listOf(group("Fill", "Text" to Icons.Outlined.TextFields, "Signature" to Icons.Outlined.Draw, "Date" to Icons.Outlined.Today)),
-        ),
-        RibbonTab("View", listOf(group("Display", "Night mode" to Icons.Outlined.DarkMode), zoom)),
-    )
+                RibbonTab(
+                    "View",
+                    if (doc.readingMode) listOf(group("Display", Cmd.NightMode, Cmd.BookMode), zoom) else listOf(group("Display", Cmd.NightMode), zoom),
+                ),
+            )
+        }
 
-    else -> listOf(
-        RibbonTab("Home", listOf(history, clipboard, group("Find", "Search" to Icons.Outlined.Search))),
-        RibbonTab("View", listOf(zoom)),
-    )
+        else -> emptyList()
+    }
 }
+
+/** An EPUB, or a PDF read as a book: shown full-page without the office chrome. */
+internal fun isBook(doc: DocumentRef, readerScroll: Boolean = false): Boolean =
+    doc.name.endsWith(".epub", ignoreCase = true) || (doc.kind == FileKind.Pdf && doc.readingMode && !readerScroll)
+
+/** How a command looks right now: whether it can run, and whether it is switched on. */
+internal class CmdState(val enabled: (Cmd) -> Boolean, val active: (Cmd) -> Boolean)
 
 /** Office-style text tabs with a sliding underline. */
 @Composable
@@ -262,7 +216,7 @@ internal fun RibbonTabRow(tabs: List<RibbonTab>, selected: Int, onSelect: (Int) 
                             drawRoundRect(primary, Offset((size.width - w) / 2, size.height - h), Size(w, h), CornerRadius(h / 2))
                         }
                     }
-                    .padding(horizontal = LeafSpacing.l, vertical = LeafSpacing.s + LeafSpacing.xxs),
+                    .padding(horizontal = LeafSpacing.m, vertical = LeafSpacing.s + LeafSpacing.xxs),
             ) {
                 Text(tab.title, style = MaterialTheme.typography.labelLarge, color = if (isSelected) primary else muted)
             }
@@ -270,41 +224,58 @@ internal fun RibbonTabRow(tabs: List<RibbonTab>, selected: Int, onSelect: (Int) 
     }
 }
 
-/** The full ribbon panel for tablets: labelled buttons in titled groups. */
+/**
+ * The tablet ribbon in one slim row: the tab names on the left, then the selected tab's commands as
+ * icon-and-label buttons, with a divider between groups. One row instead of a tab strip plus a tall
+ * panel keeps most of the screen for the document.
+ */
 @Composable
-internal fun RibbonPanel(tab: RibbonTab, onCommand: (String) -> Unit, modifier: Modifier = Modifier) {
-    AnimatedContent(
-        targetState = tab,
-        contentKey = { it.title },
-        transitionSpec = {
-            (fadeIn(LeafMotion.standard()) + slideInVertically(LeafMotion.standard()) { it / 4 }) togetherWith
-                fadeOut(LeafMotion.quick())
-        },
-        label = "ribbonPanel",
-        modifier = modifier,
-    ) { current ->
-        Row(
+internal fun RibbonBar(
+    tabs: List<RibbonTab>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    onCommand: (Cmd) -> Unit,
+    state: CmdState,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .padding(horizontal = LeafSpacing.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RibbonTabRow(tabs, selected, onSelect)
+        VerticalDivider(
             Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = LeafSpacing.m, vertical = LeafSpacing.s),
-            verticalAlignment = Alignment.Top,
-        ) {
-            current.groups.forEachIndexed { index, g ->
-                if (index > 0) {
-                    VerticalDivider(
-                        Modifier
-                            .height(68.dp)
-                            .padding(horizontal = LeafSpacing.s),
-                    )
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row { g.commands.forEach { RibbonButton(it, onCommand) } }
-                    Text(
-                        g.title,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                .height(24.dp)
+                .padding(horizontal = LeafSpacing.xs),
+        )
+        AnimatedContent(
+            targetState = tabs[selected],
+            contentKey = { it.title },
+            transitionSpec = {
+                (fadeIn(LeafMotion.standard()) + slideInVertically(LeafMotion.standard()) { it / 3 }) togetherWith
+                    fadeOut(LeafMotion.quick())
+            },
+            label = "ribbonCommands",
+            modifier = Modifier.weight(1f),
+        ) { current ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                current.groups.forEachIndexed { index, g ->
+                    if (index > 0) {
+                        VerticalDivider(
+                            Modifier
+                                .height(24.dp)
+                                .padding(horizontal = LeafSpacing.xs),
+                        )
+                    }
+                    g.commands.forEach { RibbonButton(it, onCommand, state.enabled(it), state.active(it)) }
                 }
             }
         }
@@ -312,26 +283,31 @@ internal fun RibbonPanel(tab: RibbonTab, onCommand: (String) -> Unit, modifier: 
 }
 
 @Composable
-private fun RibbonButton(command: RibbonCommand, onCommand: (String) -> Unit) {
+private fun RibbonButton(command: Cmd, onCommand: (Cmd) -> Unit, enabled: Boolean, active: Boolean) {
     val interaction = remember { MutableInteractionSource() }
-    Column(
+    val tint = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        active -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    Row(
         Modifier
-            .width(68.dp)
+            .height(40.dp)
             .pressScale(interaction)
             .clip(MaterialTheme.shapes.small)
-            .clickable(interactionSource = interaction, indication = ripple()) { onCommand(command.label) }
-            .padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .then(if (active) Modifier.background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)) else Modifier)
+            .clickable(enabled = enabled, interactionSource = interaction, indication = ripple()) { onCommand(command) }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(command.icon, contentDescription = null, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.height(LeafSpacing.xs))
-        Text(command.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(command.spec.icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(command.spec.label, style = MaterialTheme.typography.labelLarge, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
-
 /** The phone toolbar's command strip: icon-only buttons for the selected tab. */
 @Composable
-internal fun CompactCommandRow(tab: RibbonTab, onCommand: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun CompactCommandRow(tab: RibbonTab, onCommand: (Cmd) -> Unit, state: CmdState, modifier: Modifier = Modifier) {
     AnimatedContent(
         targetState = tab,
         contentKey = { it.title },
@@ -348,9 +324,18 @@ internal fun CompactCommandRow(tab: RibbonTab, onCommand: (String) -> Unit, modi
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = LeafSpacing.s),
         ) {
-            current.groups.flatMap { it.commands }.forEach { command ->
-                IconButton(onClick = { onCommand(command.label) }) {
-                    Icon(command.icon, contentDescription = command.label)
+            current.groups.flatMap { it.commands }.distinct().forEach { command ->
+                val active = state.active(command)
+                IconButton(
+                    onClick = { onCommand(command) },
+                    enabled = state.enabled(command),
+                    colors = if (active) {
+                        IconButtonDefaults.filledTonalIconButtonColors()
+                    } else {
+                        IconButtonDefaults.iconButtonColors()
+                    },
+                ) {
+                    Icon(command.spec.icon, contentDescription = command.spec.longLabel)
                 }
             }
         }

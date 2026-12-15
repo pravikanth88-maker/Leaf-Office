@@ -39,6 +39,16 @@ class LeafData private constructor(context: Context) {
     /** Reader mode: PDF pages shown light-on-dark. */
     val nightPages: StateFlow<Boolean> = _nightPages.asStateFlow()
 
+    private val _sepiaPages = MutableStateFlow(prefs.getBoolean(KEY_SEPIA_PAGES, false))
+
+    /** Reading mode paper: warm sepia instead of white (when night pages are off). */
+    val sepiaPages: StateFlow<Boolean> = _sepiaPages.asStateFlow()
+
+    private val _readerFontScale = MutableStateFlow(prefs.getFloat(KEY_READER_FONT, 1f))
+
+    /** Book text size in reading mode, 1 = default. */
+    val readerFontScale: StateFlow<Float> = _readerFontScale.asStateFlow()
+
     private val _palette = MutableStateFlow(
         prefs.getString(KEY_PALETTE, null)?.let { runCatching { AppPalette.valueOf(it) }.getOrNull() } ?: AppPalette.Leaf,
     )
@@ -69,6 +79,17 @@ class LeafData private constructor(context: Context) {
     fun setNightPages(on: Boolean) {
         _nightPages.value = on
         prefs.edit().putBoolean(KEY_NIGHT_PAGES, on).apply()
+    }
+
+    fun setSepiaPages(on: Boolean) {
+        _sepiaPages.value = on
+        prefs.edit().putBoolean(KEY_SEPIA_PAGES, on).apply()
+    }
+
+    fun setReaderFontScale(scale: Float) {
+        val s = scale.coerceIn(0.7f, 2f)
+        _readerFontScale.value = s
+        prefs.edit().putFloat(KEY_READER_FONT, s).apply()
     }
 
     fun setPalette(palette: AppPalette) {
@@ -260,6 +281,8 @@ class LeafData private constructor(context: Context) {
     companion object {
         private const val KEY_THEME = "theme"
         private const val KEY_NIGHT_PAGES = "night_pages"
+        private const val KEY_SEPIA_PAGES = "sepia_pages"
+        private const val KEY_READER_FONT = "reader_font_scale"
         private const val KEY_PALETTE = "palette"
         private const val KEY_TEXT_SIZE = "text_size"
         private const val KEY_RECENTS = "recents"

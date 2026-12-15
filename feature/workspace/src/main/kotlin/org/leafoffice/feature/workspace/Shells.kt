@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,9 +42,12 @@ private val chromeExit = shrinkVertically(LeafMotion.standard()) + fadeOut(LeafM
 @Composable
 internal fun TabletSuite(state: WorkspaceState, ui: WorkspaceUi, actions: WorkspaceActions) {
     val active = state.active ?: return
-    val tabs = remember(active.doc.kind) { ribbonFor(active.doc.kind) }
-    val selected = ui.ribbonTab.coerceIn(0, tabs.lastIndex)
+    val readerScroll = active.id in ui.readerScroll
+    val tabs = remember(active.doc, readerScroll) { ribbonFor(active.doc, readerScroll) }
+    val selected = ui.ribbonTab.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
     val chrome = !state.maximized
+    val ribbon = chrome && tabs.isNotEmpty()
+    val cmdState = actions.cmdState(active.id)
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -52,22 +56,25 @@ internal fun TabletSuite(state: WorkspaceState, ui: WorkspaceUi, actions: Worksp
                     SuiteTitleBar(state, actions)
                     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
                         Column {
-                            RibbonTabRow(tabs, selected, onSelect = { ui.ribbonTab = it }, Modifier.padding(horizontal = LeafSpacing.s))
-                            RibbonPanel(tabs[selected], actions.command)
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            if (tabs.isNotEmpty()) {
+                                RibbonBar(tabs, selected, onSelect = { ui.ribbonTab = it }, { actions.command(active.id, it) }, cmdState)
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
                         }
                     }
                 }
             }
-            DocumentStage(
-                state,
-                ui,
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                onCloseSplit = actions.closeSplit,
-            )
-            AnimatedVisibility(chrome, enter = chromeEnter, exit = chromeExit) {
+            CompositionLocalProvider(LocalRibbonVisible provides ribbon) {
+                DocumentStage(
+                    state,
+                    ui,
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    onCloseSplit = actions.closeSplit,
+                )
+            }
+            AnimatedVisibility(chrome && !isBook(active.doc, readerScroll), enter = chromeEnter, exit = chromeExit) {
                 Surface(color = MaterialTheme.colorScheme.surface) {
                     StatusBar(active, ui, Modifier.navigationBarsPadding())
                 }
@@ -84,9 +91,12 @@ internal fun TabletSuite(state: WorkspaceState, ui: WorkspaceUi, actions: Worksp
 @Composable
 internal fun PhoneWorkspace(state: WorkspaceState, ui: WorkspaceUi, actions: WorkspaceActions) {
     val active = state.active ?: return
-    val tabs = remember(active.doc.kind) { ribbonFor(active.doc.kind) }
-    val selected = ui.ribbonTab.coerceIn(0, tabs.lastIndex)
+    val readerScroll = active.id in ui.readerScroll
+    val tabs = remember(active.doc, readerScroll) { ribbonFor(active.doc, readerScroll) }
+    val selected = ui.ribbonTab.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
     val chrome = !state.maximized
+    val ribbon = chrome && tabs.isNotEmpty()
+    val cmdState = actions.cmdState(active.id)
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -95,18 +105,20 @@ internal fun PhoneWorkspace(state: WorkspaceState, ui: WorkspaceUi, actions: Wor
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .height(64.dp)
+                            .height(56.dp)
                             .padding(start = LeafSpacing.l, end = LeafSpacing.xs),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        FileKindBadge(active.doc.kind, size = 30.dp)
+                        FileKindBadge(active.doc.kind, size = 28.dp)
                         Spacer(Modifier.width(LeafSpacing.m))
                         Column(Modifier.weight(1f)) {
                             Text(active.doc.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // Phones have no status bar, so unsaved work shows here.
+                            val unsaved = ui.editor(active.id)?.dirty == true
                             Text(
-                                active.doc.detail,
+                                if (unsaved) "Unsaved changes" else active.doc.detail,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (unsaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -124,15 +136,17 @@ internal fun PhoneWorkspace(state: WorkspaceState, ui: WorkspaceUi, actions: Wor
                     }
                 }
             }
-            DocumentStage(
-                state,
-                ui,
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                onCloseSplit = actions.closeSplit,
-            )
-            AnimatedVisibility(chrome, enter = chromeEnter, exit = chromeExit) {
+            CompositionLocalProvider(LocalRibbonVisible provides ribbon) {
+                DocumentStage(
+                    state,
+                    ui,
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    onCloseSplit = actions.closeSplit,
+                )
+            }
+            AnimatedVisibility(ribbon, enter = chromeEnter, exit = chromeExit) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -143,7 +157,7 @@ internal fun PhoneWorkspace(state: WorkspaceState, ui: WorkspaceUi, actions: Wor
                             .padding(vertical = LeafSpacing.s),
                     ) {
                         RibbonTabRow(tabs, selected, onSelect = { ui.ribbonTab = it }, Modifier.padding(horizontal = LeafSpacing.s))
-                        CompactCommandRow(tabs[selected], actions.command)
+                        CompactCommandRow(tabs[selected], { actions.command(active.id, it) }, cmdState)
                     }
                 }
             }

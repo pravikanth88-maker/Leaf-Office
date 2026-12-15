@@ -282,7 +282,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             ?: error("Cannot read $uri")
         val format = LeafEngine.detect(head, name)
 
-        val detail = listOfNotNull(format.detail, size?.let { Formatter.formatShortFileSize(context, it) })
+        // The core names any unrecognised zip "Zip archive"; an EPUB is a zip too, so say what it is.
+        val label = if (name?.endsWith(".epub", ignoreCase = true) == true) "EPUB book" else format.detail
+        val detail = listOfNotNull(label, size?.let { Formatter.formatShortFileSize(context, it) })
             .joinToString(" · ")
         DocumentRef(
             uri = uri.toString(),

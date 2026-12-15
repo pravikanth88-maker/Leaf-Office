@@ -51,6 +51,15 @@ import org.leafoffice.core.designsystem.component.FileKindBadge
 import org.leafoffice.core.designsystem.theme.LeafMotion
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.core.model.FileKind
+import org.leafoffice.feature.workspace.doc.WordSession
+import org.leafoffice.feature.workspace.doc.wordCount
+import org.leafoffice.feature.workspace.sheet.SheetSession
+import org.leafoffice.feature.workspace.sheet.SheetWriter
+import org.leafoffice.feature.workspace.text.TextSession
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import kotlin.math.roundToInt
 
 /** Minimize, maximize/restore and close. Close reports where it sits, so the fire starts there. */
@@ -101,6 +110,7 @@ internal fun DocumentTabs(
                 selected = window.id == activeId,
                 compact = compact,
                 canSplit = windows.size > 1 && window.id != activeId,
+                unsaved = actions.hasUnsavedWork(window.id),
                 onClick = { actions.activate(window.id) },
                 onSplit = { actions.toggleSplit(window.id) },
                 onClose = { origin -> actions.close(window.id, origin) },
@@ -120,6 +130,7 @@ private fun DocumentTab(
     selected: Boolean,
     compact: Boolean,
     canSplit: Boolean,
+    unsaved: Boolean,
     onClick: () -> Unit,
     onSplit: () -> Unit,
     onClose: (Offset) -> Unit,
@@ -150,6 +161,17 @@ private fun DocumentTab(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
+        if (unsaved) {
+            // Unsaved changes, as in desktop editors.
+            Box(
+                Modifier
+                    .padding(start = LeafSpacing.xs)
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+                    .semantics { contentDescription = "Unsaved changes" },
+            )
+        }
         if (canSplit && !compact) {
             IconButton(
                 onClick = onSplit,
@@ -181,7 +203,7 @@ internal fun SuiteTitleBar(state: WorkspaceState, actions: WorkspaceActions, mod
         modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .height(52.dp)
+            .height(46.dp)
             .padding(start = LeafSpacing.l, end = LeafSpacing.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -212,18 +234,22 @@ internal fun StatusBar(window: DocWindow, ui: WorkspaceUi, modifier: Modifier = 
     Row(
         modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(36.dp)
             .padding(horizontal = LeafSpacing.l),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val pdf = ui.pdfViewerOrNull(window.id)
+        val editor = ui.editor(window.id)
         Text(
-            when (window.doc.kind) {
-                FileKind.Pdf -> pdf?.layout?.let { "Page ${pdf.currentPage + 1} of ${it.pageCount}" } ?: "PDF"
-                FileKind.Spreadsheet -> "Sheet1 · Ready"
-                FileKind.Document -> "Page 1"
-                else -> "Ready"
-            },
+            when {
+                window.doc.kind == FileKind.Pdf && !window.doc.readingMode ->
+                    pdf?.layout?.let { "Page ${pdf.currentPage + 1} of ${it.pageCount}" } ?: "PDF"
+                editor is SheetSession && editor.isLoaded ->
+                    "${editor.sheet.name} · ${SheetWriter.columnLabel(editor.selectedCol)}${editor.selectedRow + 1}"
+                editor is WordSession && editor.isLoaded -> "${wordCount(editor.draft.text)} words"
+                editor is TextSession && editor.isLoaded -> "${editor.draft.text.count { it == '\n' } + 1} lines"
+                else -> window.doc.detail
+            } + if (editor?.dirty == true) " · Unsaved changes" else "",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

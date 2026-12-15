@@ -14,7 +14,7 @@ import org.leafoffice.core.model.FileKind
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.util.zip.ZipInputStream
+import org.leafoffice.core.data.SafeZip
 
 /**
  * Extracts and caches a cover thumbnail (first PDF page or EPUB cover image) into `filesDir/covers/`
@@ -60,27 +60,27 @@ private fun extractPdfCover(context: Context, uri: Uri): Bitmap? {
 }
 
 private fun extractEpubCover(context: Context, uri: Uri): Bitmap? {
-    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-    var bestEntryBytes: ByteArray? = null
-    var fallbackBytes: ByteArray? = null
-
-    ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
-        var entry = zis.nextEntry
-        while (entry != null) {
-            val lower = entry.name.lowercase()
-            if (!entry.isDirectory && (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp"))) {
-                val imgBytes = zis.readBytes()
-                if (lower.contains("cover")) {
-                    bestEntryBytes = imgBytes
-                    break
-                } else if (fallbackBytes == null && imgBytes.size > 4096) {
-                    fallbackBytes = imgBytes
-                }
-            }
-            zis.closeEntry()
-            entry = zis.nextEntry
-        }
+    val bytes = context.contentResolver.openInputStream(uri)?.use { SafeZip.readAllBounded(it) } ?: return null
+    val images = SafeZip.entryNames(bytes).filter { name ->
+        val lower = name.lowercase()
+        lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")
     }
-    val chosen = bestEntryBytes ?: fallbackBytes ?: return null
-    return BitmapFactory.decodeByteArray(chosen, 0, chosen.size)
+    // The image named "cover" if there is one; otherwise the first real (not icon-sized) image.
+    val candidates = images.filter { it.lowercase().contains("cover") }.take(1).ifEmpty { images.take(6) }.toSet()
+    if (candidates.isEmpty()) return null
+    val read = SafeZip.readEntries(bytes) { it in candidates }
+    val chosen = read.values.firstOrNull { candidates.size == 1 || it.size > 4096 } ?: return null
+    return decodeSampled(chosen, COVER_TARGET_PX)
+}
+
+/** Covers are shown small: decode at roughly [target] px wide instead of full size. */
+private const val COVER_TARGET_PX = 480
+
+private fun decodeSampled(bytes: ByteArray, target: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= target) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }
