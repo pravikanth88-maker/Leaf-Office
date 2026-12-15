@@ -299,7 +299,7 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         commitFormula()
         mutate { all ->
             val table = all.getOrNull(selectedSheet) ?: return@mutate all
-            all.toMutableList().apply { set(selectedSheet, insertRowInTable(table, at)) }
+            rewriteWorkbook(all, RefEdit.InsertRows(table.name, at), skipIndex = selectedSheet).toMutableList().apply { set(selectedSheet, insertRowInTable(table, at)) }
         }
         syncFormula()
     }
@@ -308,7 +308,7 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         commitFormula()
         mutate { all ->
             val table = all.getOrNull(selectedSheet) ?: return@mutate all
-            all.toMutableList().apply { set(selectedSheet, deleteRowInTable(table, selectedRow)) }
+            rewriteWorkbook(all, RefEdit.DeleteRows(table.name, selectedRow), skipIndex = selectedSheet).toMutableList().apply { set(selectedSheet, deleteRowInTable(table, selectedRow)) }
         }
         val maxRow = (sheet.rows.size - 1).coerceAtLeast(0)
         if (active.row > maxRow) {
@@ -330,7 +330,7 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         commitFormula()
         mutate { all ->
             val table = all.getOrNull(selectedSheet) ?: return@mutate all
-            all.toMutableList().apply { set(selectedSheet, insertColInTable(table, at)) }
+            rewriteWorkbook(all, RefEdit.InsertCols(table.name, at), skipIndex = selectedSheet).toMutableList().apply { set(selectedSheet, insertColInTable(table, at)) }
         }
         syncFormula()
     }
@@ -339,7 +339,7 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         commitFormula()
         mutate { all ->
             val table = all.getOrNull(selectedSheet) ?: return@mutate all
-            all.toMutableList().apply { set(selectedSheet, deleteColInTable(table, selectedCol)) }
+            rewriteWorkbook(all, RefEdit.DeleteCols(table.name, selectedCol), skipIndex = selectedSheet).toMutableList().apply { set(selectedSheet, deleteColInTable(table, selectedCol)) }
         }
         syncFormula()
     }

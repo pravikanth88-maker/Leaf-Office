@@ -159,9 +159,14 @@ internal object FormulaEngine {
         }
 
         private fun parsePower(): Value {
-            val base = parseUnary()
+            // Left to right, like Excel: 2^3^2 = (2^3)^2 = 64.
+            var result = parseUnary()
             skipWs()
-            return if (match("^")) Value.Num(base.asDouble().pow(parsePower().asDouble())) else base
+            while (match("^")) {
+                result = Value.Num(result.asDouble().pow(parseUnary().asDouble()))
+                skipWs()
+            }
+            return result
         }
 
         private fun parseUnary(): Value {

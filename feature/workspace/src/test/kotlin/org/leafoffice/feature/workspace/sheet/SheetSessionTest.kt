@@ -56,9 +56,9 @@ class SheetSessionTest {
         assertEquals("=SUM(B2:B5)", deletedBack.rows[5][1])
         assertEquals(CellStyle(bold = true), deletedBack.styles[CellRef(5, 1)])
 
-        // Deleting a referenced boundary row marks that reference #REF!
+        // Deleting the first row of a range shrinks it, like Excel
         val refBroken = deleteRowInTable(base, at = 1)
-        assertEquals("=SUM(#REF!:B4)", refBroken.rows[4][1])
+        assertEquals("=SUM(B2:B4)", refBroken.rows[4][1])
     }
 
     @Test

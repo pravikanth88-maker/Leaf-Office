@@ -1,6 +1,5 @@
 package org.leafoffice.feature.workspace.sheet
 
-private val SHIFT_CELL_REGEX = Regex("(\\\$?)([A-Za-z]{1,3})(\\\$?)(\\d+)")
 private val EXTRACT_RANGE_REGEX = Regex(
     "(?:(?:'[^']+'|[A-Za-z0-9_]+)!)?(\\\$?[A-Za-z]{1,3}\\\$?\\d+(?::\\\$?[A-Za-z]{1,3}\\\$?\\d+)?)",
 )
@@ -13,21 +12,10 @@ internal data class ParsedSheetRef(
     val endCol: Int?,
 )
 
-/** Shifts cell references in [formula] by ([dRow], [dCol]), keeping `$`-pinned parts fixed. */
-internal fun shiftRefs(formula: String, dRow: Int, dCol: Int): String {
-    if (!formula.startsWith("=") || (dRow == 0 && dCol == 0)) return formula
-    return SHIFT_CELL_REGEX.replace(formula) { match ->
-        val colDollar = match.groupValues[1]
-        val colLetters = match.groupValues[2]
-        val rowDollar = match.groupValues[3]
-        val rowStr = match.groupValues[4]
-        val parsed = parseA1("$colLetters$rowStr") ?: return@replace match.value
-        val newCol = if (colDollar == "$") parsed.col else (parsed.col + dCol).coerceAtLeast(0)
-        val newRow = if (rowDollar == "$") parsed.row else (parsed.row + dRow).coerceAtLeast(0)
-        "$colDollar${SheetWriter.columnLabel(newCol)}$rowDollar${newRow + 1}"
-    }
-}
-
+/**
+ * Insert/delete helpers kept for existing callers. [targetSheet] is the sheet being changed,
+ * [currentSheet] the sheet the formula lives on. Both go through [rewriteFormula].
+ */
 internal fun adjustForInsert(
     formula: String,
     targetSheet: String?,
@@ -36,14 +24,11 @@ internal fun adjustForInsert(
     atCol: Int? = null,
     count: Int = 1,
 ): String {
-    if (!formula.startsWith("=")) return formula
-    if (targetSheet != null && currentSheet != null && !targetSheet.equals(currentSheet, ignoreCase = true)) {
-        return formula
-    }
+    val sheet = targetSheet ?: currentSheet.orEmpty()
+    val home = currentSheet ?: sheet
     var result = formula
-    repeat(count.coerceAtLeast(0)) {
-        result = shiftFormulaRefs(result, insertRow = atRow, insertCol = atCol)
-    }
+    if (atRow != null) result = rewriteFormula(result, RefEdit.InsertRows(sheet, atRow, count), home)
+    if (atCol != null) result = rewriteFormula(result, RefEdit.InsertCols(sheet, atCol, count), home)
     return result
 }
 
@@ -55,17 +40,13 @@ internal fun adjustForDelete(
     atCol: Int? = null,
     count: Int = 1,
 ): String {
-    if (!formula.startsWith("=")) return formula
-    if (targetSheet != null && currentSheet != null && !targetSheet.equals(currentSheet, ignoreCase = true)) {
-        return formula
-    }
+    val sheet = targetSheet ?: currentSheet.orEmpty()
+    val home = currentSheet ?: sheet
     var result = formula
-    repeat(count.coerceAtLeast(0)) {
-        result = shiftFormulaRefs(result, deleteRow = atRow, deleteCol = atCol)
-    }
+    if (atRow != null) result = rewriteFormula(result, RefEdit.DeleteRows(sheet, atRow, count), home)
+    if (atCol != null) result = rewriteFormula(result, RefEdit.DeleteCols(sheet, atCol, count), home)
     return result
 }
-
 internal fun extractFormulaRefs(formula: String): List<CellRange> {
     if (!formula.startsWith("=")) return emptyList()
     return EXTRACT_RANGE_REGEX.findAll(formula).mapNotNull { match ->

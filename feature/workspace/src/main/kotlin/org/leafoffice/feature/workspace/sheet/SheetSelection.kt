@@ -3,49 +3,6 @@ package org.leafoffice.feature.workspace.sheet
 import kotlin.math.max
 import kotlin.math.min
 
-private val CELL_REF_REGEX = Regex("(\\\$?)([A-Za-z]{1,3})(\\\$?)(\\d+)")
-
-/**
- * Shifts cell references inside a formula when a row or column is inserted or deleted.
- * References pointing directly to a deleted row/column become `#REF!`.
- */
-internal fun shiftFormulaRefs(
-    formula: String,
-    insertRow: Int? = null,
-    deleteRow: Int? = null,
-    insertCol: Int? = null,
-    deleteCol: Int? = null,
-): String {
-    if (!formula.startsWith("=")) return formula
-    return CELL_REF_REGEX.replace(formula) { match ->
-        val colDollar = match.groupValues[1]
-        val colLetters = match.groupValues[2]
-        val rowDollar = match.groupValues[3]
-        val rowStr = match.groupValues[4]
-        val parsed = parseA1("$colLetters$rowStr") ?: return@replace match.value
-
-        var r = parsed.row
-        var c = parsed.col
-
-        if (deleteRow != null) {
-            if (r == deleteRow) return@replace "#REF!"
-            if (r > deleteRow) r -= 1
-        } else if (insertRow != null && r >= insertRow) {
-            r += 1
-        }
-
-        if (deleteCol != null) {
-            if (c == deleteCol) return@replace "#REF!"
-            if (c > deleteCol) c -= 1
-        } else if (insertCol != null && c >= insertCol) {
-            c += 1
-        }
-
-        val newCol = SheetWriter.columnLabel(c)
-        "$colDollar$newCol$rowDollar${r + 1}"
-    }
-}
-
 internal fun shiftStylesForRowInsert(styles: Map<CellRef, CellStyle>, at: Int): Map<CellRef, CellStyle> =
     styles.mapKeys { (ref, _) -> if (ref.row >= at) ref.copy(row = ref.row + 1) else ref }
 
@@ -118,7 +75,7 @@ private fun CellRange.shiftColDelete(at: Int): CellRange? {
 internal fun insertRowInTable(table: SheetTable, at: Int): SheetTable {
     val safeAt = at.coerceIn(0, table.rows.size)
     val newRows = table.rows.map { row ->
-        row.map { cell -> shiftFormulaRefs(cell, insertRow = safeAt) }
+        row.map { cell -> rewriteFormula(cell, RefEdit.InsertRows(table.name, safeAt), table.name) }
     }.toMutableList().apply {
         add(safeAt, emptyList())
     }
@@ -136,7 +93,7 @@ internal fun insertRowInTable(table: SheetTable, at: Int): SheetTable {
 internal fun deleteRowInTable(table: SheetTable, at: Int): SheetTable {
     if (at !in table.rows.indices) return table
     val newRows = table.rows.filterIndexed { idx, _ -> idx != at }.map { row ->
-        row.map { cell -> shiftFormulaRefs(cell, deleteRow = at) }
+        row.map { cell -> rewriteFormula(cell, RefEdit.DeleteRows(table.name, at), table.name) }
     }
     return table.copy(
         rows = newRows,
@@ -153,7 +110,7 @@ internal fun deleteRowInTable(table: SheetTable, at: Int): SheetTable {
 internal fun insertColInTable(table: SheetTable, at: Int): SheetTable {
     val safeAt = at.coerceAtLeast(0)
     val newRows = table.rows.map { row ->
-        val shifted = row.map { cell -> shiftFormulaRefs(cell, insertCol = safeAt) }.toMutableList()
+        val shifted = row.map { cell -> rewriteFormula(cell, RefEdit.InsertCols(table.name, safeAt), table.name) }.toMutableList()
         if (safeAt <= shifted.size) {
             shifted.add(safeAt, "")
         }
@@ -175,7 +132,7 @@ internal fun deleteColInTable(table: SheetTable, at: Int): SheetTable {
     if (at < 0) return table
     val newRows = table.rows.map { row ->
         row.filterIndexed { idx, _ -> idx != at }
-            .map { cell -> shiftFormulaRefs(cell, deleteCol = at) }
+            .map { cell -> rewriteFormula(cell, RefEdit.DeleteCols(table.name, at), table.name) }
     }
     return table.copy(
         rows = newRows,
