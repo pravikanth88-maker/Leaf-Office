@@ -322,7 +322,9 @@ class LeafData private constructor(context: Context) {
                     .put("uri", doc.uri)
                     .put("name", doc.name)
                     .put("kind", doc.kind.name)
-                    .put("detail", doc.detail),
+                    .put("detail", doc.detail)
+                    .put("folder", doc.folder)
+                    .put("readOnlyCopy", doc.readOnlyCopy),
             )
         }
         prefs.edit().putString(KEY_RECENTS, json.toString()).apply()
@@ -339,6 +341,10 @@ class LeafData private constructor(context: Context) {
                     name = o.getString("name"),
                     kind = runCatching { FileKind.valueOf(o.getString("kind")) }.getOrDefault(FileKind.Other),
                     detail = o.optString("detail"),
+                    folder = o.optString("folder"),
+                    readOnlyCopy = o.optBoolean("readOnlyCopy", false) ||
+                        // Entries saved before the flag existed.
+                        o.optString("detail").startsWith("Read-only copy"),
                 )
             }
         }.getOrDefault(emptyList())

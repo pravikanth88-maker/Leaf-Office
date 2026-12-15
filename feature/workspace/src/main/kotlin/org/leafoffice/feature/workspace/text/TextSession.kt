@@ -96,7 +96,7 @@ internal class TextSession(windowId: Long, doc: DocumentRef) : EditorSession(win
         }
         lineBreak = if (text.contains("\r\n")) "\r\n" else "\n"
         draft.reset(text.replace("\r\n", "\n"))
-        saveTarget = if (truncated || foreignEncoding) null else Uri.parse(doc.uri)
+        saveTarget = if (truncated || foreignEncoding || doc.readOnlyCopy) null else Uri.parse(doc.uri)
         load = Load.Ready
     }
 

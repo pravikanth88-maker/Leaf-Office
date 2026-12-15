@@ -7,7 +7,12 @@ import javax.xml.parsers.SAXParserFactory
 import org.leafoffice.core.data.SafeZip
 import org.leafoffice.feature.workspace.sheet.chart.ChartXml
 
-internal data class ParsedWorkbook(val sheets: List<SheetTable>, val lossless: Boolean)
+internal data class ParsedWorkbook(
+    val sheets: List<SheetTable>,
+    val lossless: Boolean,
+    /** Document properties and theme, written back unchanged on save. */
+    val passthrough: Map<String, ByteArray> = emptyMap(),
+)
 
 /**
  * Pure-JVM parser for CSV/TSV, XLSX, and ODS files so spreadsheets work offline with zero native
@@ -66,8 +71,10 @@ internal object SheetParser {
     fun parseZipSpreadsheet(bytes: ByteArray): List<SheetTable> = parseWorkbook(bytes).sheets
 
     /**
-     * Reads an .xlsx or .ods workbook. [ParsedWorkbook.lossless] is true only for workbooks Leaf
-     * Office wrote itself (nothing but cell values and formulas), which are safe to overwrite.
+     * Reads an .xlsx or .ods workbook. [ParsedWorkbook.lossless] is true when everything in the file
+     * is something Leaf Office models (values, formulas incl. shared ones, styles, widths, merges,
+     * freeze panes, filters, hidden rows, charts) or carries through unchanged (document
+     * properties, theme). Only then is it safe to save over the original.
      */
     fun parseWorkbook(bytes: ByteArray): ParsedWorkbook {
         val names = SafeZip.entryNames(bytes)
@@ -85,18 +92,30 @@ internal object SheetParser {
             }
             else -> emptyList()
         }
-        return ParsedWorkbook(sheets, partsLossless && !unmodeled && sheets.isNotEmpty())
+        val passthrough = entries.filterKeys(::isPassthroughPart)
+        return ParsedWorkbook(sheets, partsLossless && !unmodeled && sheets.isNotEmpty(), passthrough)
     }
+
+    private val SHEET_PART = Regex("xl/worksheets/sheet\\d+\\.xml")
+    private val SHEET_RELS_PART = Regex("xl/worksheets/_rels/sheet\\d+\\.xml\\.rels")
+    private val DRAWING_PART = Regex("xl/drawings/drawing\\d+\\.xml")
+    private val DRAWING_RELS_PART = Regex("xl/drawings/_rels/drawing\\d+\\.xml\\.rels")
+    private val CHART_PART = Regex("xl/charts/chart\\d+\\.xml")
+    private val THEME_PART = Regex("xl/theme/theme\\d+\\.xml")
+    private val PRINTER_PART = Regex("xl/printerSettings/printerSettings\\d+\\.bin")
+
+    /** Parts carried into the saved file byte for byte. */
+    internal fun isPassthroughPart(name: String): Boolean =
+        name == "docProps/core.xml" || name == "docProps/app.xml" || THEME_PART.matches(name)
 
     private fun isLeafXlsxPart(name: String): Boolean =
         name == "[Content_Types].xml" || name == "_rels/.rels" || name == "xl/workbook.xml" ||
             name == "xl/_rels/workbook.xml.rels" || name == "xl/styles.xml" || name == "xl/sharedStrings.xml" ||
-            Regex("xl/worksheets/sheet\\d+\\.xml").matches(name) ||
-            Regex("xl/worksheets/_rels/sheet\\d+\\.xml\\.rels").matches(name) ||
-            Regex("xl/drawings/drawing\\d+\\.xml").matches(name) ||
-            Regex("xl/drawings/_rels/drawing\\d+\\.xml\\.rels").matches(name) ||
-            Regex("xl/charts/chart\\d+\\.xml").matches(name)
-
+            SHEET_PART.matches(name) || SHEET_RELS_PART.matches(name) ||
+            DRAWING_PART.matches(name) || DRAWING_RELS_PART.matches(name) || CHART_PART.matches(name) ||
+            isPassthroughPart(name) ||
+            // Safe to drop: Excel rebuilds the calc chain, and printer settings are per-device.
+            name == "xl/calcChain.xml" || PRINTER_PART.matches(name)
     fun detectDelimiter(text: String): Char {
         val firstLine = text.lineSequence().firstOrNull().orEmpty()
         val tabs = firstLine.count { it == '\t' }
@@ -110,25 +129,44 @@ internal object SheetParser {
     }
 
     private fun parseXlsxDetailed(entries: Map<String, ByteArray>, keepFormulas: Boolean): Pair<List<SheetTable>, Boolean> {
-        val sharedStrings = entries["xl/sharedStrings.xml"]?.let(::parseSharedStrings) ?: emptyList()
-        val sheetNames = entries["xl/workbook.xml"]?.let(::parseWorkbookSheetNames) ?: emptyList()
+        val (sharedStrings, richText) = entries["xl/sharedStrings.xml"]?.let(::parseSharedStrings) ?: (emptyList<String>() to false)
+        val workbook = entries["xl/workbook.xml"]?.let(::parseWorkbookInfo) ?: WorkbookInfo(emptyList(), false)
         val cellXfs = entries["xl/styles.xml"]?.let(XlsxStyles::parseStylesXml) ?: emptyList()
-        val sheetPaths = entries.keys
-            .filter { it.startsWith("xl/worksheets/sheet") && it.endsWith(".xml") }
-            .sortedWith(compareBy({ it.removePrefix("xl/worksheets/sheet").removeSuffix(".xml").toIntOrNull() ?: Int.MAX_VALUE }, { it }))
+        val workbookRels = entries["xl/_rels/workbook.xml.rels"]?.let(::parseRels).orEmpty()
 
-        var allLossless = true
-        val sheets = sheetPaths.mapIndexed { index, path ->
-            val name = sheetNames.getOrNull(index) ?: "Sheet ${index + 1}"
+        // Sheets in workbook order, each found through its relationship (not by file number:
+        // after a reorder in Excel, sheet3.xml can be the first tab).
+        val byRel = workbook.sheets.mapNotNull { (name, rId) ->
+            val path = workbookRels[rId]?.let { target ->
+                if (target.startsWith("/")) target.removePrefix("/") else resolveRelativeXlPath("xl/$target")
+            }
+            if (path != null && entries.containsKey(path)) name to path else null
+        }
+        val sheetList = byRel.ifEmpty {
+            entries.keys
+                .filter { it.startsWith("xl/worksheets/sheet") && it.endsWith(".xml") }
+                .sortedWith(compareBy({ it.removePrefix("xl/worksheets/sheet").removeSuffix(".xml").toIntOrNull() ?: Int.MAX_VALUE }, { it }))
+                .mapIndexed { i, p -> (workbook.sheets.getOrNull(i)?.first ?: "Sheet ${i + 1}") to p }
+        }
+
+        var allLossless = !richText && !workbook.unmodeled && byRel.size == workbook.sheets.size
+        val sheets = sheetList.map { (name, path) ->
             val (table, wsLossless) = parseXlsxWorksheet(name, entries[path]!!, sharedStrings, cellXfs, keepFormulas)
             if (!wsLossless) allLossless = false
-            val sNum = path.removePrefix("xl/worksheets/sheet").removeSuffix(".xml")
-            val drawingTarget = entries["xl/worksheets/_rels/sheet$sNum.xml.rels"]?.let(::parseRels)
-                ?.values?.firstOrNull { "drawing" in it }
+            val sNum = path.substringAfterLast("/sheet").removeSuffix(".xml")
+            val sheetRels = entries[path.replaceAfterLast("/", "_rels/" + path.substringAfterLast("/") + ".rels")]?.let(::parseRels).orEmpty()
+            // Relationships we don't write back (hyperlinks, comments, tables, images…) make the sheet lossy.
+            if (sheetRels.values.any { !("drawing" in it || "printerSettings" in it) }) allLossless = false
+            val drawingTarget = sheetRels.values.firstOrNull { "drawing" in it }
             val drawingPath = drawingTarget?.let { resolveRelativeXlPath("xl/worksheets/$it") }
             val parsedCharts = if (drawingPath != null && entries[drawingPath] != null) {
                 val drawRelsPath = drawingPath.replace("xl/drawings/", "xl/drawings/_rels/") + ".rels"
                 val drawRels = entries[drawRelsPath]?.let(::parseRels).orEmpty()
+                // Pictures, shapes or text boxes alongside the charts would be dropped on save.
+                if (drawRels.values.any { "chart" !in it }) allLossless = false
+                val anchorCount = Regex("<(?:\\w+:)?(?:twoCellAnchor|oneCellAnchor|absoluteAnchor)[\\s>]")
+                    .findAll(entries[drawingPath]!!.toString(Charsets.UTF_8)).count()
+                if (anchorCount != drawRels.values.count { "chart" in it }) allLossless = false
                 ChartXml.parseDrawingAnchors(entries[drawingPath]!!).mapIndexedNotNull { idx, (rId, anchor) ->
                     val target = drawRels[rId]?.let { resolveRelativeXlPath("xl/drawings/$it") }
                     val chartBytes = target?.let { entries[it] } ?: return@mapIndexedNotNull null
@@ -168,11 +206,14 @@ internal object SheetParser {
         return parts.joinToString("/")
     }
 
-    private fun parseSharedStrings(xmlBytes: ByteArray): List<String> {
+    /** Shared strings, and whether any of them carried rich-text runs (formatting we'd flatten). */
+    private fun parseSharedStrings(xmlBytes: ByteArray): Pair<List<String>, Boolean> {
         val result = mutableListOf<String>()
+        var rich = false
         parseXml(xmlBytes, object : DefaultHandler() {
             private var inSi = false
             private var inT = false
+            private var inPhonetic = false
             private val current = StringBuilder()
 
             override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
@@ -181,7 +222,9 @@ internal object SheetParser {
                         inSi = true
                         current.setLength(0)
                     }
-                    "t" -> if (inSi) inT = true
+                    "r" -> if (inSi) rich = true
+                    "rPh" -> inPhonetic = true
+                    "t" -> if (inSi && !inPhonetic) inT = true
                 }
             }
 
@@ -192,6 +235,7 @@ internal object SheetParser {
             override fun endElement(uri: String?, localName: String?, qName: String) {
                 when (qName.substringAfter(':')) {
                     "t" -> inT = false
+                    "rPh" -> inPhonetic = false
                     "si" -> {
                         inSi = false
                         result.add(current.toString())
@@ -199,21 +243,48 @@ internal object SheetParser {
                 }
             }
         })
-        return result
+        return result to rich
     }
 
-    private fun parseWorkbookSheetNames(xmlBytes: ByteArray): List<String> {
-        val names = mutableListOf<String>()
+    private data class WorkbookInfo(val sheets: List<Pair<String, String>>, val unmodeled: Boolean)
+
+    /** Sheet names with their relationship ids, plus whether workbook.xml holds things we don't keep. */
+    private fun parseWorkbookInfo(xmlBytes: ByteArray): WorkbookInfo {
+        val sheets = mutableListOf<Pair<String, String>>()
+        var unmodeled = false
         parseXml(xmlBytes, object : DefaultHandler() {
+            private var inDefinedName = false
+            private var definedName = ""
+
             override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
-                if (qName.substringAfter(':') == "sheet") {
-                    attributes.getValue("name")?.let(names::add)
+                when (qName.substringAfter(':')) {
+                    "sheet" -> {
+                        val name = attributes.getValue("name") ?: return
+                        val rId = (0 until attributes.length)
+                            .firstOrNull { attributes.getQName(it).substringAfter(':') == "id" }
+                            ?.let(attributes::getValue).orEmpty()
+                        sheets.add(name to rId)
+                        // Hidden sheets would come back visible.
+                        if (attributes.getValue("state").let { it != null && it != "visible" }) unmodeled = true
+                    }
+                    "definedName" -> {
+                        inDefinedName = true
+                        definedName = attributes.getValue("name").orEmpty()
+                    }
+                    "workbookProtection", "externalReferences", "pivotCaches" -> unmodeled = true
+                }
+            }
+
+            override fun endElement(uri: String?, localName: String?, qName: String) {
+                if (qName.substringAfter(':') == "definedName") {
+                    // Print areas and print titles are fine to drop; named ranges used by formulas are not.
+                    if (!definedName.startsWith("_xlnm.")) unmodeled = true
+                    inDefinedName = false
                 }
             }
         })
-        return names
+        return WorkbookInfo(sheets, unmodeled)
     }
-
     private fun parseXlsxWorksheet(
         sheetName: String,
         xmlBytes: ByteArray,
@@ -242,6 +313,10 @@ internal object SheetParser {
             private var inFormula = false
             private val textBuf = StringBuilder()
             private val formulaBuf = StringBuilder()
+            private var formulaType: String? = null
+            private var sharedIndex: String? = null
+            // Shared formulas: the master cell holds the text; followers only point at it by index.
+            private val sharedMasters = HashMap<String, Triple<String, Int, Int>>()
 
             override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
                 when (qName.substringAfter(':')) {
@@ -274,7 +349,13 @@ internal object SheetParser {
                         formulaBuf.setLength(0)
                     }
                     "v" -> inValue = true
-                    "f" -> inFormula = keepFormulas
+                    "f" -> {
+                        inFormula = keepFormulas
+                        formulaType = attributes.getValue("t")
+                        sharedIndex = attributes.getValue("si")
+                        // Array and data-table formulas can't be represented as one cell's text.
+                        if (formulaType == "array" || formulaType == "dataTable") lossless = false
+                    }
                     "t" -> if (cellType == "inlineStr") inInlineT = true
                     "autoFilter" -> {
                         attributes.getValue("ref")?.let(::parseRange)?.let { r ->
@@ -284,9 +365,11 @@ internal object SheetParser {
                     "mergeCell" -> {
                         attributes.getValue("ref")?.let(::parseRange)?.let(merged::add)
                     }
-                    "conditionalFormatting", "dataValidations", "legacyDrawing", "sparklineGroups" -> {
-                        lossless = false
-                    }
+                    "conditionalFormatting", "dataValidations", "legacyDrawing", "legacyDrawingHF",
+                    "sparklineGroups", "hyperlinks", "sheetProtection", "protectedRanges", "tableParts",
+                    "picture", "oleObjects", "controls", "scenarios", "customSheetViews",
+                    -> lossless = false
+                    "extLst" -> lossless = false
                 }
             }
 
@@ -304,7 +387,20 @@ internal object SheetParser {
                     "t" -> inInlineT = false
                     "c" -> {
                         val raw = textBuf.toString()
+                        val sharedFollower = formulaType == "shared" && formulaBuf.isBlank() && sharedIndex != null
+                        if (formulaType == "shared" && formulaBuf.isNotBlank() && sharedIndex != null) {
+                            sharedMasters[sharedIndex!!] = Triple("=$formulaBuf", currentRowIdx, cellColIndex)
+                        }
                         val value = when {
+                            sharedFollower && keepFormulas -> {
+                                val master = sharedMasters[sharedIndex!!]
+                                if (master == null) {
+                                    lossless = false
+                                    raw
+                                } else {
+                                    shiftRefs(master.first, currentRowIdx - master.second, cellColIndex - master.third)
+                                }
+                            }
                             formulaBuf.isNotEmpty() -> "=$formulaBuf"
                             cellType == "s" -> raw.toIntOrNull()?.let { sharedStrings.getOrNull(it) }.orEmpty()
                             cellType == "b" -> if (raw == "1") "TRUE" else "FALSE"
@@ -321,6 +417,8 @@ internal object SheetParser {
                         }
                         cellType = null
                         cellStyleIdx = null
+                        formulaType = null
+                        sharedIndex = null
                     }
                     "row" -> rows.add(currentRow.toList())
                 }

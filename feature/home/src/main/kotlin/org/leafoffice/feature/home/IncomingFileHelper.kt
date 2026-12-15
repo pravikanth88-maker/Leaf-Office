@@ -12,6 +12,7 @@ fun extractIncomingUriStrings(
     streamUri: String?,
     streamUris: List<String>,
     clipUris: List<String>,
+    ownPackage: String = "",
 ): List<String> {
     val raw = when (action) {
         Intent.ACTION_VIEW -> listOfNotNull(dataUri)
@@ -19,10 +20,25 @@ fun extractIncomingUriStrings(
         Intent.ACTION_SEND_MULTIPLE -> streamUris.ifEmpty { clipUris }
         else -> emptyList()
     }
-    return raw.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    return raw.map { it.trim() }.filter { it.isNotEmpty() && isAcceptableIncoming(it, ownPackage) }.distinct()
 }
 
-fun extractIncomingUris(intent: Intent?): List<Uri> {
+/**
+ * Links from other apps must be `content://` URIs owned by someone else. A `file://` link (which
+ * no Android 7+ app can legitimately send) or one on our own provider could point Leaf Office at
+ * its own private files, which it would then open and save over with its own permissions.
+ */
+internal fun isAcceptableIncoming(uri: String, ownPackage: String): Boolean {
+    val schemeEnd = uri.indexOf(':')
+    if (schemeEnd <= 0) return false
+    if (!uri.substring(0, schemeEnd).equals("content", ignoreCase = true)) return false
+    val authority = uri.substring(schemeEnd + 1).removePrefix("//").substringBefore('/').substringAfterLast('@')
+    if (authority.isEmpty()) return false
+    if (ownPackage.isNotEmpty() && (authority == ownPackage || authority.startsWith("$ownPackage."))) return false
+    return true
+}
+
+fun extractIncomingUris(intent: Intent?, ownPackage: String): List<Uri> {
     if (intent == null) return emptyList()
     val streamUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.toString()
     val streamUris = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
@@ -42,6 +58,7 @@ fun extractIncomingUris(intent: Intent?): List<Uri> {
         streamUri = streamUri,
         streamUris = streamUris,
         clipUris = clipUris,
+        ownPackage = ownPackage,
     ).map(Uri::parse)
 }
 

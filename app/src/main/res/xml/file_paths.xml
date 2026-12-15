@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-path name="docs" path="." />
-    <cache-path name="cache" path="." />
-    <files-path name="files" path="." />
+<!--
+    Only these folders can ever be shared through Leaf Office's FileProvider: captures and exports
+    (shared/), copies of files received from other apps (incoming/), the bundled sample PDF
+    (sample/), and, with the user's opt-in all-files access, documents in Download and Documents.
+    Never the app's private files.
+-->
+<paths>
+    <cache-path name="shared" path="shared/" />
+    <cache-path name="incoming" path="incoming/" />
+    <cache-path name="sample" path="sample/" />
+    <external-path name="download" path="Download/" />
+    <external-path name="documents" path="Documents/" />
 </paths>

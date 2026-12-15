@@ -18,6 +18,11 @@ data class DocumentRef(
     val detail: String,
     val readingMode: Boolean = false,
     val folder: String = "",
+    /**
+     * A private copy of a file another app shared for one use only. It can't be saved back to the
+     * source, so Save always asks where to put a copy.
+     */
+    val readOnlyCopy: Boolean = false,
 )
 
 /** A book (EPUB or PDF) saved in the user's Library catalogue with an extracted cover thumbnail. */

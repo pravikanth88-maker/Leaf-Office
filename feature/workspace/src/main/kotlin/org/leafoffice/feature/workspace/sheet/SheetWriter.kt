@@ -31,7 +31,11 @@ internal object SheetWriter {
         return sb.toString().toByteArray(Charsets.UTF_8)
     }
 
-    fun toXlsxBytes(sheets: List<SheetTable>): ByteArray {
+    /**
+     * Writes the workbook. [passthrough] holds parts read from the original (document properties,
+     * theme) that are written back unchanged, so Excel keeps its theme colours and metadata.
+     */
+    fun toXlsxBytes(sheets: List<SheetTable>, passthrough: Map<String, ByteArray> = emptyMap()): ByteArray {
         val safeSheets = if (sheets.isEmpty()) listOf(SheetTable("Sheet1", emptyList())) else sheets
         val baos = ByteArrayOutputStream()
         ZipOutputStream(baos).use { zos ->
@@ -57,6 +61,14 @@ internal object SheetWriter {
                 }
             }
             val builtStyles = XlsxStyles.buildStylesXml(safeSheets)
+            val core = passthrough["docProps/core.xml"]
+            val app = passthrough["docProps/app.xml"]
+            val themes = passthrough.keys.filter { it.startsWith("xl/theme/") }.sorted()
+            val passOverrides = buildString {
+                if (core != null) append("""<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>""")
+                if (app != null) append("""<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>""")
+                themes.take(1).forEach { append("""<Override PartName="/$it" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>""") }
+            }
             put(
                 "[Content_Types].xml",
                 """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -65,7 +77,7 @@ internal object SheetWriter {
                 |<Default Extension="xml" ContentType="application/xml"/>
                 |<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
                 |<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-                |$sheetOverrides$drawingOverrides$chartOverrides
+                |$sheetOverrides$drawingOverrides$chartOverrides$passOverrides
                 |</Types>""".trimMargin(),
             )
             put(
@@ -73,6 +85,8 @@ internal object SheetWriter {
                 """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
                 |<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
                 |<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+                |${if (core != null) """<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>""" else ""}
+                |${if (app != null) """<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>""" else ""}
                 |</Relationships>""".trimMargin(),
             )
             val usedNames = HashSet<String>()
@@ -97,14 +111,25 @@ internal object SheetWriter {
                 """<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>"""
             }
             val styleRelId = "rId${safeSheets.size + 1}"
+            val themeRel = themes.firstOrNull()?.let {
+                """<Relationship Id="rId${safeSheets.size + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="${it.removePrefix("xl/")}"/>"""
+            }.orEmpty()
             put(
                 "xl/_rels/workbook.xml.rels",
                 """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
                 |<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                |$relTags<Relationship Id="$styleRelId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+                |$relTags<Relationship Id="$styleRelId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>$themeRel
                 |</Relationships>""".trimMargin(),
             )
             put("xl/styles.xml", builtStyles.xml)
+            fun putBytes(name: String, bytes: ByteArray) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+            core?.let { putBytes("docProps/core.xml", it) }
+            app?.let { putBytes("docProps/app.xml", it) }
+            themes.take(1).forEach { putBytes(it, passthrough.getValue(it)) }
             var nextChartIdx = 1
             safeSheets.forEachIndexed { index, sheet ->
                 val sNum = index + 1

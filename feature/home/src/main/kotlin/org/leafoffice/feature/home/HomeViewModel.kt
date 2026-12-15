@@ -452,18 +452,44 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             name = name ?: uri.lastPathSegment ?: "Untitled",
             kind = if (supported.isEpub) FileKind.Document else format.kind.toFileKind(),
             detail = detail,
+            readOnlyCopy = readOnlyCopy,
         )
     }
 
-    private fun copyIncomingToCache(context: Context, uri: Uri, name: String?): File? = try {
+    private fun copyIncomingToCache(context: Context, uri: Uri, name: String?): File? {
         val dir = File(context.cacheDir, "incoming").apply { mkdirs() }
         val target = File(dir, "${System.currentTimeMillis()}_${sanitizeIncomingFileName(name)}")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            target.outputStream().use { output -> input.copyTo(output) }
-        } ?: return null
-        target
-    } catch (_: Exception) {
-        null
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                target.outputStream().use { output ->
+                    // Bounded: a huge or endless stream from another app must not fill the disk.
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_INCOMING_BYTES) throw IncomingTooLargeException()
+                        output.write(buf, 0, n)
+                    }
+                }
+            } ?: return null
+            target
+        } catch (e: IncomingTooLargeException) {
+            target.delete()
+            throw IllegalArgumentException(
+                "This file is too large to open from another app. Save it to your device first, then open it in Leaf Office.",
+            )
+        } catch (_: Exception) {
+            target.delete()
+            null
+        }
+    }
+
+    private class IncomingTooLargeException : Exception()
+
+    private companion object {
+        const val MAX_INCOMING_BYTES = 512L * 1024 * 1024
     }
 }
 

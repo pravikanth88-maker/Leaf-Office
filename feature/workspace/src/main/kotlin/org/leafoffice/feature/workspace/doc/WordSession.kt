@@ -110,7 +110,7 @@ internal class WordSession(windowId: Long, doc: DocumentRef) : EditorSession(win
         draft.reset(text)
         val isDocx = doc.name.endsWith(".docx", ignoreCase = true) || !doc.name.contains('.')
         keepsOriginal = !(parsed.lossless && isDocx)
-        saveTarget = if (keepsOriginal) null else uri()
+        saveTarget = if (keepsOriginal || doc.readOnlyCopy) null else uri()
         load = Load.Ready
     }
 

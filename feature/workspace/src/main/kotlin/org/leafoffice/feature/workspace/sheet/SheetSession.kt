@@ -40,6 +40,9 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
     private var delimiter = ','
 
     /** The original holds formatting or other content this editor doesn't keep. */
+    /** Document properties and theme from the original file, written back unchanged. */
+    private var passthrough: Map<String, ByteArray> = emptyMap()
+
     var keepsOriginal by mutableStateOf(false)
         private set
 
@@ -82,6 +85,7 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
                     Triple(SheetParser.parseCsv(bytes, doc.name.substringBeforeLast('.')), true, SheetParser.detectDelimiter(text))
                 } else {
                     val wb = SheetParser.parseWorkbook(bytes)
+                    passthrough = wb.passthrough
                     Triple(wb.sheets, wb.lossless && lower.endsWith(".xlsx"), ',')
                 }
             }
@@ -109,7 +113,7 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         isCsv = csv
         delimiter = delim
         keepsOriginal = !(csv || safeToOverwrite)
-        saveTarget = if (keepsOriginal) null else Uri.parse(doc.uri)
+        saveTarget = if (keepsOriginal || doc.readOnlyCopy) null else Uri.parse(doc.uri)
         formulaText = parsed.first().rows.firstOrNull()?.firstOrNull().orEmpty()
         recalculate()
         load = Load.Ready
@@ -624,7 +628,7 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
 
     override fun saveBytes(): ByteArray {
         commitFormula()
-        return if (isCsv) SheetWriter.toCsvBytes(sheet, delimiter) else SheetWriter.toXlsxBytes(sheets)
+        return if (isCsv) SheetWriter.toCsvBytes(sheet, delimiter) else SheetWriter.toXlsxBytes(sheets, passthrough)
     }
 
     override val copyMime: String get() = if (isCsv) "text/csv" else XLSX_MIME

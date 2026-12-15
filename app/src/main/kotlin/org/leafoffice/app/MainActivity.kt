@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         cleanupSharedCache(this)
-        if (savedInstanceState == null) incomingUris.value = extractIncomingUris(intent)
+        if (savedInstanceState == null) incomingUris.value = extractIncomingUris(intent, packageName)
 
         val data = LeafData.get(this)
         setContent {
@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val uris = extractIncomingUris(intent)
+        val uris = extractIncomingUris(intent, packageName)
         if (uris.isNotEmpty()) incomingUris.value = uris
     }
 }
