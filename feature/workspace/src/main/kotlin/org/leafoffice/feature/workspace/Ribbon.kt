@@ -193,7 +193,10 @@ internal fun ribbonFor(doc: DocumentRef, readerScroll: Boolean = false): List<Ri
                 ),
                 RibbonTab(
                     "File",
-                    listOfNotNull(group("Save", Cmd.Save, Cmd.SaveCopy), if (csv) null else group("Export", Cmd.ExportCsv)),
+                    listOfNotNull(
+                        group("Save", Cmd.Save, Cmd.SaveCopy),
+                        group("Export", *(if (csv) arrayOf(Cmd.ExportPdf) else arrayOf(Cmd.ExportPdf, Cmd.ExportCsv))),
+                    ),
                 ),
             )
         }

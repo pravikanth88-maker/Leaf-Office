@@ -49,6 +49,8 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
     var editingInPlace by mutableStateOf(false)
     var formatPanelOpen by mutableStateOf(false)
     var chartPickerOpen by mutableStateOf(false)
+    var pdfSetupOpen by mutableStateOf(false)
+    var pdfOptions by mutableStateOf(SheetPdfOptions())
     var extraCols by mutableIntStateOf(0)
     var evaluatedCache by mutableStateOf<Map<CellRef, String>>(emptyMap())
         private set
@@ -630,12 +632,17 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
     override fun copyName(): String =
         if (isCsv) doc.name.ifBlank { "Sheet.csv" } else "${baseName()}.xlsx"
 
-    override suspend fun export(context: Context, uri: Uri, purpose: FilePurpose): Boolean {
-        if (purpose != FilePurpose.ExportCsv) return false
-        commitFormula()
-        // Values, not formulas: a CSV has nowhere to keep them.
-        val table = sheet
-        val values = table.copy(rows = table.rows.map { row -> row.map { FormulaEngine.evaluate(it, table.rows) } })
-        return writeBytes(context, uri, SheetWriter.toCsvBytes(values))
+    override suspend fun export(context: Context, uri: Uri, purpose: FilePurpose): Boolean = when (purpose) {
+        FilePurpose.ExportCsv -> {
+            commitFormula()
+            val table = sheet
+            val values = table.copy(rows = table.rows.map { row -> row.map { FormulaEngine.evaluate(it, table.rows) } })
+            writeBytes(context, uri, SheetWriter.toCsvBytes(values))
+        }
+        FilePurpose.ExportPdf -> {
+            commitFormula()
+            exportSheetToPdf(context, sheet, evaluatedCache, selection, pdfOptions, uri)
+        }
+        else -> false
     }
 }

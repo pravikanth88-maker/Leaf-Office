@@ -74,8 +74,12 @@ internal class WorkspaceCommander(
             }
             Cmd.Save -> editor?.let { save(it) }
             Cmd.SaveCopy -> editor?.let { requestCopy(it) }
-            Cmd.ExportPdf -> editor?.let {
-                ui.fileRequest = FileRequest(id, FilePurpose.ExportPdf, "application/pdf", "${it.baseName()}.pdf")
+            Cmd.ExportPdf -> if (sheet != null) {
+                sheet.pdfSetupOpen = true
+            } else {
+                editor?.let {
+                    ui.fileRequest = FileRequest(id, FilePurpose.ExportPdf, "application/pdf", "${it.baseName()}.pdf")
+                }
             }
             Cmd.ExportText -> editor?.let {
                 ui.fileRequest = FileRequest(id, FilePurpose.ExportText, "text/plain", "${it.baseName()}.txt")

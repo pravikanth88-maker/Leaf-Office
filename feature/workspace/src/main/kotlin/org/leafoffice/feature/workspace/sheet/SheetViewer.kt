@@ -80,6 +80,8 @@ import org.leafoffice.feature.workspace.EditorSaveButtons
 import org.leafoffice.feature.workspace.LocalRibbonVisible
 import org.leafoffice.feature.workspace.LocalWorkspaceCommands
 import org.leafoffice.feature.workspace.WorkspaceUi
+import org.leafoffice.feature.workspace.editor.FilePurpose
+import org.leafoffice.feature.workspace.editor.FileRequest
 import org.leafoffice.feature.workspace.ribbonFor
 import org.leafoffice.feature.workspace.sheet.chart.ChartPickerDialog
 import java.util.Locale
@@ -362,6 +364,23 @@ internal fun SheetViewer(
                     ChartPickerDialog(
                         session = session,
                         onDismiss = { session.chartPickerOpen = false },
+                    )
+                }
+                if (session.pdfSetupOpen) {
+                    SheetPdfSetupDialog(
+                        initial = session.pdfOptions,
+                        hasSelection = (session.selection.rowCount * session.selection.colCount) >= 2,
+                        onExport = { opts ->
+                            session.pdfOptions = opts
+                            session.pdfSetupOpen = false
+                            ui.fileRequest = FileRequest(
+                                window.id,
+                                FilePurpose.ExportPdf,
+                                "application/pdf",
+                                "${session.baseName()} - ${session.sheet.name}.pdf",
+                            )
+                        },
+                        onDismiss = { session.pdfSetupOpen = false },
                     )
                 }
                 if (session.formatPanelOpen) {
