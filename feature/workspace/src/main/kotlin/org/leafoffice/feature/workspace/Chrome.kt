@@ -48,6 +48,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.leafoffice.core.designsystem.component.FileKindBadge
+import org.leafoffice.core.designsystem.component.LeafMark
 import org.leafoffice.core.designsystem.theme.LeafMotion
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.core.model.FileKind
@@ -60,6 +61,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import kotlin.math.roundToInt
 
 /** Minimize, maximize/restore and close. Close reports where it sits, so the fire starts there. */
@@ -207,12 +209,22 @@ internal fun SuiteTitleBar(state: WorkspaceState, actions: WorkspaceActions, mod
             .padding(start = LeafSpacing.l, end = LeafSpacing.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            "Leaf Office",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(end = LeafSpacing.l),
-        )
+        // The logo: the leaf stands for "Leaf", so the name reads "🍃 Office".
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .padding(end = LeafSpacing.l)
+                .semantics(mergeDescendants = true) { contentDescription = "Leaf Office" },
+        ) {
+            LeafMark(Modifier.size(22.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(
+                "Office",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clearAndSetSemantics { },
+            )
+        }
         DocumentTabs(
             state.windows,
             state.activeId,
