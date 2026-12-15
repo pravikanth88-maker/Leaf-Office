@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.ClearAll
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Draw
@@ -130,6 +131,7 @@ internal enum class Cmd(val spec: CmdSpec) {
     SaveMarkup(CmdSpec("Save copy", "Save a copy with markup…", Icons.Outlined.SaveAs)),
     NightMode(CmdSpec("Night", "Night pages", Icons.Outlined.DarkMode)),
     BookMode(CmdSpec("Book view", "Turn pages like a book", Icons.AutoMirrored.Outlined.MenuBook)),
+    Capture(CmdSpec("Capture", "Capture & draw", Icons.Outlined.CropFree)),
 }
 
 @Immutable
@@ -159,7 +161,7 @@ internal fun ribbonFor(doc: DocumentRef, readerScroll: Boolean = false): List<Ri
                 ),
             ),
             RibbonTab("File", listOf(group("Save", Cmd.Save, Cmd.SaveCopy), group("Export", Cmd.ExportPdf, Cmd.ExportText))),
-            RibbonTab("View", listOf(zoom)),
+            RibbonTab("View", listOf(zoom, group("Capture", Cmd.Capture))),
         )
 
         FileKind.Spreadsheet -> {
@@ -189,7 +191,7 @@ internal fun ribbonFor(doc: DocumentRef, readerScroll: Boolean = false): List<Ri
                 ),
                 RibbonTab(
                     "View",
-                    listOf(zoom, group("Panes", Cmd.FreezePanes)),
+                    listOf(zoom, group("Panes", Cmd.FreezePanes), group("Capture", Cmd.Capture)),
                 ),
                 RibbonTab(
                     "File",
@@ -203,7 +205,7 @@ internal fun ribbonFor(doc: DocumentRef, readerScroll: Boolean = false): List<Ri
 
         FileKind.Text -> listOf(
             RibbonTab("Home", listOf(history, group("Mode", Cmd.EditToggle), group("File", Cmd.Save, Cmd.SaveCopy))),
-            RibbonTab("View", listOf(zoom)),
+            RibbonTab("View", listOf(zoom, group("Capture", Cmd.Capture))),
         )
 
         FileKind.Pdf -> run {

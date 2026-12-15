@@ -48,7 +48,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import android.graphics.Bitmap
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import org.leafoffice.feature.workspace.capture.CaptureOverlay
+import org.leafoffice.feature.workspace.capture.CaptureSession
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.GraphicsLayerScope
@@ -137,6 +144,9 @@ internal class WorkspaceUi {
 
     /** A close the user is being asked about, because it would throw away unsaved work. */
     var pendingClose by mutableStateOf<PendingClose?>(null)
+
+    var captureRequestWindowId by mutableStateOf<Long?>(null)
+    var captureSession by mutableStateOf<CaptureSession?>(null)
 
     /** True when closing tab [id] would lose edits or PDF markup. */
     fun hasUnsavedWork(id: Long): Boolean =
@@ -308,6 +318,13 @@ fun WorkspaceLayer(
                 if (maxWidth >= 600.dp) TabletSuite(state, ui, actions) else PhoneWorkspace(state, ui, actions)
             }
         }
+        ui.captureSession?.let { capSession ->
+            CaptureOverlay(
+                session = capSession,
+                onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+                onClose = { ui.captureSession = null },
+            )
+        }
         SnackbarHost(
             snackbar,
             Modifier
@@ -346,7 +363,28 @@ internal fun DocumentStage(state: WorkspaceState, ui: WorkspaceUi, modifier: Mod
     val active = state.active ?: return
     val split = state.split
     val order = state.windows.map { it.id }
-    BoxWithConstraints(modifier.clipToBounds()) {
+    val stageLayer = rememberGraphicsLayer()
+    LaunchedEffect(ui.captureRequestWindowId) {
+        if (ui.captureRequestWindowId != null) {
+            try {
+                val bmp = stageLayer.toImageBitmap().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)
+                ui.captureSession = CaptureSession(bmp)
+            } catch (_: Exception) {
+            }
+            ui.captureRequestWindowId = null
+        }
+    }
+
+    BoxWithConstraints(
+        modifier
+            .clipToBounds()
+            .drawWithContent {
+                stageLayer.record {
+                    this@drawWithContent.drawContent()
+                }
+                drawLayer(stageLayer)
+            },
+    ) {
         val splitPane = if (maxWidth >= 600.dp) split else null
         if (splitPane != null) {
             Row(Modifier.fillMaxSize()) {

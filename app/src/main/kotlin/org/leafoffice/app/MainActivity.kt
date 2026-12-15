@@ -22,6 +22,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
 import org.leafoffice.core.designsystem.theme.LeafTheme
 import org.leafoffice.feature.home.extractIncomingUris
+import org.leafoffice.feature.workspace.capture.cleanupSharedCache
 
 class MainActivity : ComponentActivity() {
 
@@ -31,6 +32,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        cleanupSharedCache(this)
         if (savedInstanceState == null) incomingUris.value = extractIncomingUris(intent)
 
         val data = LeafData.get(this)
