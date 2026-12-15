@@ -77,6 +77,9 @@ class LeafData private constructor(context: Context) {
     private val _allFilesPromptDismissedAt = MutableStateFlow(prefs.getLong(KEY_ALL_FILES_DISMISSED_AT, 0L))
     val allFilesPromptDismissedAt: StateFlow<Long> = _allFilesPromptDismissedAt.asStateFlow()
 
+    private val _defaultPdfTipShown = MutableStateFlow(prefs.getBoolean(KEY_DEFAULT_PDF_TIP_SHOWN, false))
+    val defaultPdfTipShown: StateFlow<Boolean> = _defaultPdfTipShown.asStateFlow()
+
     fun setTheme(mode: ThemeMode) {
         _theme.value = mode
         prefs.edit().putString(KEY_THEME, mode.name).apply()
@@ -197,6 +200,17 @@ class LeafData private constructor(context: Context) {
     fun dismissAllFilesPrompt(nowMs: Long = System.currentTimeMillis()) {
         _allFilesPromptDismissedAt.value = nowMs
         prefs.edit().putLong(KEY_ALL_FILES_DISMISSED_AT, nowMs).apply()
+    }
+
+    fun recordPickerPdfOpen(): Int {
+        val next = prefs.getInt(KEY_PDF_PICKER_OPENS, 0) + 1
+        prefs.edit().putInt(KEY_PDF_PICKER_OPENS, next).apply()
+        return next
+    }
+
+    fun markDefaultPdfTipShown() {
+        _defaultPdfTipShown.value = true
+        prefs.edit().putBoolean(KEY_DEFAULT_PDF_TIP_SHOWN, true).apply()
     }
 
     private fun readLinkedFolders(): List<String> {
@@ -344,6 +358,8 @@ class LeafData private constructor(context: Context) {
         private const val KEY_LINKED_FOLDERS = "linked_folders"
         private const val KEY_FOLDER_HINT_SHOWN = "folder_hint_shown"
         private const val KEY_ALL_FILES_DISMISSED_AT = "all_files_dismissed_at"
+        private const val KEY_PDF_PICKER_OPENS = "pdf_picker_opens"
+        private const val KEY_DEFAULT_PDF_TIP_SHOWN = "default_pdf_tip_shown"
         private const val MAX_RECENTS = 30
 
         @Volatile

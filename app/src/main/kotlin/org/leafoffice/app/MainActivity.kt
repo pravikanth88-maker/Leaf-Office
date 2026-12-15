@@ -21,16 +21,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
 import org.leafoffice.core.designsystem.theme.LeafTheme
+import org.leafoffice.feature.home.extractIncomingUris
 
 class MainActivity : ComponentActivity() {
 
-    /** A file handed to us through "Open with", waiting to be picked up by the UI. */
-    private val incomingUri = mutableStateOf<Uri?>(null)
+    /** Files handed to us through "Open with" or "Share", waiting to be picked up by the UI. */
+    private val incomingUris = mutableStateOf<List<Uri>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) incomingUri.value = intent.viewUri()
+        if (savedInstanceState == null) incomingUris.value = extractIncomingUris(intent)
 
         val data = LeafData.get(this)
         setContent {
@@ -59,8 +60,8 @@ class MainActivity : ComponentActivity() {
             ) {
                 LeafTheme(darkTheme = dark, palette = leafPalette) {
                     LeafApp(
-                        incomingUri = incomingUri.value,
-                        onIncomingHandled = { incomingUri.value = null },
+                        incomingUris = incomingUris.value,
+                        onIncomingHandled = { incomingUris.value = emptyList() },
                     )
                 }
             }
@@ -69,8 +70,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.viewUri()?.let { incomingUri.value = it }
+        val uris = extractIncomingUris(intent)
+        if (uris.isNotEmpty()) incomingUris.value = uris
     }
 }
-
-private fun Intent?.viewUri(): Uri? = this?.takeIf { it.action == Intent.ACTION_VIEW }?.data

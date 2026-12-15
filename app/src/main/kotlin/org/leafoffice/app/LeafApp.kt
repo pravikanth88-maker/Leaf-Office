@@ -35,7 +35,7 @@ import org.leafoffice.feature.workspace.WorkspaceViewModel
  * Minimized documents wait in a dock at the bottom of the home screen.
  */
 @Composable
-fun LeafApp(incomingUri: Uri?, onIncomingHandled: () -> Unit) {
+fun LeafApp(incomingUris: List<Uri>, onIncomingHandled: () -> Unit) {
     val workspace: WorkspaceViewModel = viewModel()
     val ws by workspace.state.collectAsStateWithLifecycle()
 
@@ -53,7 +53,7 @@ fun LeafApp(incomingUri: Uri?, onIncomingHandled: () -> Unit) {
         }
 
         HomeRoute(
-            incomingUri = incomingUri,
+            incomingUris = incomingUris,
             onIncomingHandled = onIncomingHandled,
             onOpenDocument = { doc, from ->
                 origin = from

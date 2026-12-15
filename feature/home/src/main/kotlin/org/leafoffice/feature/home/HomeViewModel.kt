@@ -1,6 +1,7 @@
 package org.leafoffice.feature.home
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -8,6 +9,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.format.Formatter
 import androidx.compose.runtime.Immutable
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +32,7 @@ import org.leafoffice.core.model.BookCollection
 import org.leafoffice.core.model.DocumentRef
 import org.leafoffice.core.model.FileKind
 import org.leafoffice.core.model.LibraryBook
+import java.io.File
 import java.io.InputStream
 
 
@@ -42,6 +45,7 @@ data class HomeUiState(
     val folderPickerHintShown: Boolean = false,
     val hasAllFilesAccess: Boolean = false,
     val showAllFilesPrompt: Boolean = false,
+    val showDefaultAppTip: Boolean = false,
     val library: List<LibraryBook> = emptyList(),
     val collections: List<BookCollection> = emptyList(),
     val pendingLibraryBook: Pair<DocumentRef, String?>? = null,
@@ -50,6 +54,7 @@ data class HomeUiState(
     val message: String? = null,
     /** A file that was just opened and should be shown in the workspace. */
     val opened: DocumentRef? = null,
+    val openedBatch: List<DocumentRef> = emptyList(),
     val theme: ThemeMode = ThemeMode.System,
     val palette: AppPalette = AppPalette.Leaf,
     val textSize: TextSize = TextSize.Default,
@@ -150,6 +155,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissAllFilesPrompt() {
         data.dismissAllFilesPrompt()
+    }
+
+    fun dismissDefaultAppTip() {
+        data.markDefaultPdfTipShown()
+        _state.update { it.copy(showDefaultAppTip = false) }
     }
 
     fun linkDownloadsFolder(treeUri: Uri) {
@@ -327,21 +337,56 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun open(uri: Uri) {
+    fun open(uri: Uri, fromPicker: Boolean = false) {
         viewModelScope.launch {
             _state.update { it.copy(isOpening = true) }
             val result = runCatching { inspect(uri) }
-            result.onSuccess(data::addRecent)
+            result.onSuccess { doc ->
+                data.addRecent(doc)
+                if (fromPicker && doc.kind == FileKind.Pdf && !data.defaultPdfTipShown.value) {
+                    if (data.recordPickerPdfOpen() >= 3) {
+                        _state.update { it.copy(showDefaultAppTip = true) }
+                    }
+                }
+            }
             _state.update { s ->
                 result.fold(
                     onSuccess = { file -> s.copy(isOpening = false, opened = file) },
-                    onFailure = { s.copy(isOpening = false, message = "Couldn't open that file.") },
+                    onFailure = { err ->
+                        s.copy(isOpening = false, message = err.message ?: "Couldn't open that file.")
+                    },
                 )
             }
         }
     }
 
-    fun onOpenedHandled() = _state.update { it.copy(opened = null) }
+    fun openIncoming(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _state.update { it.copy(isOpening = true) }
+            val openedDocs = mutableListOf<DocumentRef>()
+            var lastError: String? = null
+            for (uri in uris) {
+                val res = runCatching { inspect(uri) }
+                res.onSuccess { doc ->
+                    data.addRecent(doc)
+                    openedDocs.add(doc)
+                }
+                res.onFailure { err ->
+                    lastError = err.message ?: "Couldn't open that file."
+                }
+            }
+            _state.update { s ->
+                s.copy(
+                    isOpening = false,
+                    openedBatch = openedDocs,
+                    message = if (openedDocs.isEmpty()) lastError ?: "Couldn't open that file." else lastError,
+                )
+            }
+        }
+    }
+
+    fun onOpenedHandled() = _state.update { it.copy(opened = null, openedBatch = emptyList()) }
 
     fun onMessageShown() = _state.update { it.copy(message = null) }
 
@@ -350,42 +395,75 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val resolver = context.contentResolver
 
         // Keep access across restarts when the file came from the system picker (read + write when allowed).
+        var persisted = uri.scheme == "file" || uri.authority == "${context.packageName}.files"
         try {
             resolver.takePersistableUriPermission(
                 uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
             )
+            persisted = true
         } catch (_: SecurityException) {
             try {
                 resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                persisted = true
             } catch (_: SecurityException) {
-                // "Open with" grants are one-off and cannot be persisted; that's fine.
+                // "Open with" / Share grants are one-off and cannot be persisted.
             }
         }
 
         var name: String? = null
         var size: Long? = null
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 && !c.isNull(it) }?.let { name = c.getString(it) }
-                c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
+        try {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 && !c.isNull(it) }?.let { name = c.getString(it) }
+                    c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
+                }
             }
+        } catch (_: Exception) {
         }
 
         val head = resolver.openInputStream(uri)?.use { it.readHead(LeafEngine.DETECT_HEAD_BYTES) }
-            ?: error("Cannot read $uri")
+            ?: throw IllegalStateException("Couldn't read that file.")
         val format = LeafEngine.detect(head, name)
+        val verdict = classifyIncomingDocument(format.kind, format.detail, name)
+        if (verdict is IncomingFormatVerdict.Unsupported) {
+            throw IllegalArgumentException(verdict.message)
+        }
+        val supported = verdict as IncomingFormatVerdict.Supported
 
-        // The core names any unrecognised zip "Zip archive"; an EPUB is a zip too, so say what it is.
-        val label = if (name?.endsWith(".epub", ignoreCase = true) == true) "EPUB book" else format.detail
-        val detail = listOfNotNull(label, size?.let { Formatter.formatShortFileSize(context, it) })
-            .joinToString(" · ")
+        var finalUri = uri
+        var readOnlyCopy = false
+        if (!persisted && uri.scheme == "content") {
+            val cached = copyIncomingToCache(context, uri, name)
+            if (cached != null) {
+                finalUri = FileProvider.getUriForFile(context, "${context.packageName}.files", cached)
+                readOnlyCopy = true
+            }
+        }
+
+        val detail = listOfNotNull(
+            if (readOnlyCopy) "Read-only copy · Save a copy to keep changes" else null,
+            supported.label,
+            size?.let { Formatter.formatShortFileSize(context, it) },
+        ).joinToString(" · ")
         DocumentRef(
-            uri = uri.toString(),
+            uri = finalUri.toString(),
             name = name ?: uri.lastPathSegment ?: "Untitled",
-            kind = format.kind.toFileKind(),
+            kind = if (supported.isEpub) FileKind.Document else format.kind.toFileKind(),
             detail = detail,
         )
+    }
+
+    private fun copyIncomingToCache(context: Context, uri: Uri, name: String?): File? = try {
+        val dir = File(context.cacheDir, "incoming").apply { mkdirs() }
+        val target = File(dir, "${System.currentTimeMillis()}_${sanitizeIncomingFileName(name)}")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            target.outputStream().use { output -> input.copyTo(output) }
+        } ?: return null
+        target
+    } catch (_: Exception) {
+        null
     }
 }
 

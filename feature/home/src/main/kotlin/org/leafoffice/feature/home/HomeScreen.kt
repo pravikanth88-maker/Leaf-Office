@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -161,7 +162,7 @@ private val startActions = listOf(
 /** Stateful entry point: wires the ViewModel, system file/folder pickers, and incoming intents. */
 @Composable
 fun HomeRoute(
-    incomingUri: Uri?,
+    incomingUris: List<Uri> = emptyList(),
     onIncomingHandled: () -> Unit,
     onOpenDocument: (doc: DocumentRef, origin: Rect?) -> Unit,
     viewModel: HomeViewModel = viewModel(),
@@ -172,7 +173,7 @@ fun HomeRoute(
         viewModel.refreshAllFilesAccess()
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(viewModel::open)
+        uri?.let { viewModel.open(it, fromPicker = true) }
     }
     val bookPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::addBookToLibrary)
@@ -192,15 +193,22 @@ fun HomeRoute(
         )
     }
 
-    LaunchedEffect(incomingUri) {
-        if (incomingUri != null) {
-            viewModel.open(incomingUri)
+    if (state.showDefaultAppTip) {
+        Dialog(onDismissRequest = viewModel::dismissDefaultAppTip) {
+            DefaultAppHelpSection(onDismiss = viewModel::dismissDefaultAppTip)
+        }
+    }
+
+    LaunchedEffect(incomingUris) {
+        if (incomingUris.isNotEmpty()) {
+            viewModel.openIncoming(incomingUris)
             onIncomingHandled()
         }
     }
-    LaunchedEffect(state.opened) {
-        state.opened?.let {
-            onOpenDocument(it, null)
+    LaunchedEffect(state.opened, state.openedBatch) {
+        if (state.opened != null || state.openedBatch.isNotEmpty()) {
+            state.opened?.let { onOpenDocument(it, null) }
+            state.openedBatch.forEach { doc -> onOpenDocument(doc, null) }
             viewModel.onOpenedHandled()
         }
     }
