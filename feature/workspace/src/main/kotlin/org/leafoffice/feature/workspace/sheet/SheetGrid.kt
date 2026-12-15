@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import org.leafoffice.feature.workspace.sheet.chart.ChartOverlayLayer
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -813,6 +814,16 @@ internal fun SheetGrid(
                 drawRect(activeBorderColor, topLeft = Offset(rightX - sq / 2f, bottomY - sq / 2f), size = Size(sq, sq))
             }
         }
+
+        ChartOverlayLayer(
+            session = session,
+            colOffsets = colOffsets,
+            rowNumWidthPx = rowNumWidthPx,
+            colHeaderHeightPx = colHeaderHeightPx,
+            rowHeightPx = rowHeightPx,
+            scrollX = scrollX.value,
+            scrollY = scrollY.value,
+        )
 
         // In-place cell editor overlay
         if (session.editingInPlace) {

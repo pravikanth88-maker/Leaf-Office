@@ -5,6 +5,7 @@ import org.xml.sax.helpers.DefaultHandler
 import java.io.ByteArrayInputStream
 import javax.xml.parsers.SAXParserFactory
 import org.leafoffice.core.data.SafeZip
+import org.leafoffice.feature.workspace.sheet.chart.ChartXml
 
 internal data class ParsedWorkbook(val sheets: List<SheetTable>, val lossless: Boolean)
 
@@ -70,7 +71,9 @@ internal object SheetParser {
      */
     fun parseWorkbook(bytes: ByteArray): ParsedWorkbook {
         val names = SafeZip.entryNames(bytes)
-        val entries = SafeZip.readEntries(bytes) { it.endsWith(".xml", ignoreCase = true) }
+        val entries = SafeZip.readEntries(bytes) {
+            it.endsWith(".xml", ignoreCase = true) || it.endsWith(".rels", ignoreCase = true)
+        }
         val partsLossless = names.isNotEmpty() && names.all(::isLeafXlsxPart)
         var unmodeled = false
         val sheets = when {
@@ -88,7 +91,11 @@ internal object SheetParser {
     private fun isLeafXlsxPart(name: String): Boolean =
         name == "[Content_Types].xml" || name == "_rels/.rels" || name == "xl/workbook.xml" ||
             name == "xl/_rels/workbook.xml.rels" || name == "xl/styles.xml" || name == "xl/sharedStrings.xml" ||
-            Regex("xl/worksheets/sheet\\d+\\.xml").matches(name)
+            Regex("xl/worksheets/sheet\\d+\\.xml").matches(name) ||
+            Regex("xl/worksheets/_rels/sheet\\d+\\.xml\\.rels").matches(name) ||
+            Regex("xl/drawings/drawing\\d+\\.xml").matches(name) ||
+            Regex("xl/drawings/_rels/drawing\\d+\\.xml\\.rels").matches(name) ||
+            Regex("xl/charts/chart\\d+\\.xml").matches(name)
 
     fun detectDelimiter(text: String): Char {
         val firstLine = text.lineSequence().firstOrNull().orEmpty()
@@ -115,9 +122,50 @@ internal object SheetParser {
             val name = sheetNames.getOrNull(index) ?: "Sheet ${index + 1}"
             val (table, wsLossless) = parseXlsxWorksheet(name, entries[path]!!, sharedStrings, cellXfs, keepFormulas)
             if (!wsLossless) allLossless = false
-            table
+            val sNum = path.removePrefix("xl/worksheets/sheet").removeSuffix(".xml")
+            val drawingTarget = entries["xl/worksheets/_rels/sheet$sNum.xml.rels"]?.let(::parseRels)
+                ?.values?.firstOrNull { "drawing" in it }
+            val drawingPath = drawingTarget?.let { resolveRelativeXlPath("xl/worksheets/$it") }
+            val parsedCharts = if (drawingPath != null && entries[drawingPath] != null) {
+                val drawRelsPath = drawingPath.replace("xl/drawings/", "xl/drawings/_rels/") + ".rels"
+                val drawRels = entries[drawRelsPath]?.let(::parseRels).orEmpty()
+                ChartXml.parseDrawingAnchors(entries[drawingPath]!!).mapIndexedNotNull { idx, (rId, anchor) ->
+                    val target = drawRels[rId]?.let { resolveRelativeXlPath("xl/drawings/$it") }
+                    val chartBytes = target?.let { entries[it] } ?: return@mapIndexedNotNull null
+                    val parsed = ChartXml.parseChartXml(chartBytes, id = "chart_${sNum}_$idx", anchor = anchor)
+                    if (parsed == null) allLossless = false
+                    parsed
+                }
+            } else emptyList()
+            table.copy(charts = parsedCharts)
         }
         return sheets to allLossless
+    }
+
+    private fun parseRels(xmlBytes: ByteArray): Map<String, String> {
+        val map = mutableMapOf<String, String>()
+        parseXml(xmlBytes, object : DefaultHandler() {
+            override fun startElement(uri: String?, localName: String?, qName: String, attrs: Attributes) {
+                if (qName.substringAfter(':') == "Relationship") {
+                    val id = attrs.getValue("Id")
+                    val target = attrs.getValue("Target")
+                    if (id != null && target != null) map[id] = target
+                }
+            }
+        })
+        return map
+    }
+
+    private fun resolveRelativeXlPath(raw: String): String {
+        val parts = mutableListOf<String>()
+        raw.split('/').forEach { seg ->
+            when (seg) {
+                "", "." -> Unit
+                ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.lastIndex)
+                else -> parts.add(seg)
+            }
+        }
+        return parts.joinToString("/")
     }
 
     private fun parseSharedStrings(xmlBytes: ByteArray): List<String> {
@@ -236,7 +284,7 @@ internal object SheetParser {
                     "mergeCell" -> {
                         attributes.getValue("ref")?.let(::parseRange)?.let(merged::add)
                     }
-                    "conditionalFormatting", "dataValidations", "drawing", "legacyDrawing", "sparklineGroups" -> {
+                    "conditionalFormatting", "dataValidations", "legacyDrawing", "sparklineGroups" -> {
                         lossless = false
                     }
                 }

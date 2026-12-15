@@ -1,5 +1,7 @@
 package org.leafoffice.feature.workspace.sheet
 
+import org.leafoffice.feature.workspace.sheet.chart.ChartXml
+import org.leafoffice.feature.workspace.sheet.chart.extractChartData
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -42,6 +44,18 @@ internal object SheetWriter {
             val sheetOverrides = safeSheets.indices.joinToString("") { i ->
                 """<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"""
             }
+            var chartCounter = 0
+            val drawingOverrides = StringBuilder()
+            val chartOverrides = StringBuilder()
+            safeSheets.forEachIndexed { i, s ->
+                if (s.charts.isNotEmpty()) {
+                    drawingOverrides.append("""<Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>""")
+                    s.charts.forEach { _ ->
+                        chartCounter++
+                        chartOverrides.append("""<Override PartName="/xl/charts/chart$chartCounter.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>""")
+                    }
+                }
+            }
             val builtStyles = XlsxStyles.buildStylesXml(safeSheets)
             put(
                 "[Content_Types].xml",
@@ -51,7 +65,7 @@ internal object SheetWriter {
                 |<Default Extension="xml" ContentType="application/xml"/>
                 |<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
                 |<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-                |$sheetOverrides
+                |$sheetOverrides$drawingOverrides$chartOverrides
                 |</Types>""".trimMargin(),
             )
             put(
@@ -91,8 +105,31 @@ internal object SheetWriter {
                 |</Relationships>""".trimMargin(),
             )
             put("xl/styles.xml", builtStyles.xml)
+            var nextChartIdx = 1
             safeSheets.forEachIndexed { index, sheet ->
-                put("xl/worksheets/sheet${index + 1}.xml", buildWorksheetXml(sheet, builtStyles.indexOf))
+                val sNum = index + 1
+                put("xl/worksheets/sheet$sNum.xml", buildWorksheetXml(sheet, builtStyles.indexOf))
+                if (sheet.charts.isNotEmpty()) {
+                    put(
+                        "xl/worksheets/_rels/sheet$sNum.xml.rels",
+                        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing$sNum.xml"/></Relationships>""",
+                    )
+                    val relIds = mutableListOf<String>()
+                    val drawRels = StringBuilder()
+                    sheet.charts.forEachIndexed { cIdx, chart ->
+                        val cNum = nextChartIdx++
+                        val rId = "rId${cIdx + 1}"
+                        relIds.add(rId)
+                        drawRels.append("""<Relationship Id="$rId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart$cNum.xml"/>""")
+                        val data = extractChartData(chart, sheet)
+                        put("xl/charts/chart$cNum.xml", ChartXml.buildChartXml(chart, data, sheet.name))
+                    }
+                    put("xl/drawings/drawing$sNum.xml", ChartXml.buildDrawingXml(sheet.charts, relIds))
+                    put(
+                        "xl/drawings/_rels/drawing$sNum.xml.rels",
+                        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">$drawRels</Relationships>""",
+                    )
+                }
             }
         }
         return baos.toByteArray()
@@ -169,6 +206,9 @@ internal object SheetWriter {
                 sb.append("""<mergeCell ref="${m.toA1()}"/>""")
             }
             sb.append("</mergeCells>")
+        }
+        if (sheet.charts.isNotEmpty()) {
+            sb.append("""<drawing xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/>""")
         }
         sb.append("</worksheet>")
         return sb.toString()

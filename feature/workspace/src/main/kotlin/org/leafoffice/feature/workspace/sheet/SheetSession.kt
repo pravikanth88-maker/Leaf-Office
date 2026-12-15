@@ -48,6 +48,7 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
     var active by mutableStateOf(CellRef(0, 0))
     var editingInPlace by mutableStateOf(false)
     var formatPanelOpen by mutableStateOf(false)
+    var chartPickerOpen by mutableStateOf(false)
     var extraCols by mutableIntStateOf(0)
     var evaluatedCache by mutableStateOf<Map<CellRef, String>>(emptyMap())
         private set
@@ -476,6 +477,42 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         mutate { all ->
             val table = all.getOrNull(selectedSheet) ?: return@mutate all
             all.toMutableList().apply { set(selectedSheet, table.copy(hiddenRows = emptySet())) }
+        }
+    }
+
+    fun addChart(type: ChartType) {
+        val norm = selection.normalized()
+        val anchor = CellRange(norm.top, norm.right + 1, norm.top + 8, norm.right + 5)
+        val spec = ChartSpec(
+            id = "chart_${System.currentTimeMillis()}",
+            type = type,
+            data = norm,
+            title = "${type.name} Chart",
+            seriesInColumns = true,
+            anchor = anchor,
+        )
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            all.toMutableList().apply { set(selectedSheet, table.copy(charts = table.charts + spec)) }
+        }
+        chartPickerOpen = false
+    }
+
+    fun updateChart(spec: ChartSpec) {
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            all.toMutableList().apply {
+                set(selectedSheet, table.copy(charts = table.charts.map { if (it.id == spec.id) spec else it }))
+            }
+        }
+    }
+
+    fun deleteChart(id: String) {
+        mutate { all ->
+            val table = all.getOrNull(selectedSheet) ?: return@mutate all
+            all.toMutableList().apply {
+                set(selectedSheet, table.copy(charts = table.charts.filterNot { it.id == id }))
+            }
         }
     }
 

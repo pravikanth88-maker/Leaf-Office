@@ -81,6 +81,7 @@ import org.leafoffice.feature.workspace.LocalRibbonVisible
 import org.leafoffice.feature.workspace.LocalWorkspaceCommands
 import org.leafoffice.feature.workspace.WorkspaceUi
 import org.leafoffice.feature.workspace.ribbonFor
+import org.leafoffice.feature.workspace.sheet.chart.ChartPickerDialog
 import java.util.Locale
 
 @Composable
@@ -355,6 +356,12 @@ internal fun SheetViewer(
                         stats = selStats,
                         session = session,
                         onDismiss = { statsSheetOpen = false },
+                    )
+                }
+                if (session.chartPickerOpen) {
+                    ChartPickerDialog(
+                        session = session,
+                        onDismiss = { session.chartPickerOpen = false },
                     )
                 }
                 if (session.formatPanelOpen) {

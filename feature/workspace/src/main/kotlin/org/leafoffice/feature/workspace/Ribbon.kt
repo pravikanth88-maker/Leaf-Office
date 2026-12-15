@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.ClearAll
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
@@ -116,6 +117,7 @@ internal enum class Cmd(val spec: CmdSpec) {
     Italic(CmdSpec("Italic", "Italic", Icons.Outlined.FormatItalic)),
     FormatCells(CmdSpec("Format", "Format cells", Icons.Outlined.FormatPaint)),
     FormatTable(CmdSpec("Table", "Format as table", Icons.Outlined.TableChart)),
+    InsertChart(CmdSpec("Chart", "Insert chart", Icons.Outlined.BarChart)),
     ZoomIn(CmdSpec("Zoom in", "Zoom in", Icons.Outlined.ZoomIn)),
     ZoomOut(CmdSpec("Zoom out", "Zoom out", Icons.Outlined.ZoomOut)),
     Search(CmdSpec("Search", "Search", Icons.Outlined.Search)),
@@ -178,6 +180,7 @@ internal fun ribbonFor(doc: DocumentRef, readerScroll: Boolean = false): List<Ri
                     listOf(
                         if (csv) group("Cells", Cmd.AddRow, Cmd.AddColumn)
                         else group("Cells", Cmd.AddRow, Cmd.AddColumn, Cmd.AddSheet),
+                        group("Charts", Cmd.InsertChart),
                     ),
                 ),
                 RibbonTab(

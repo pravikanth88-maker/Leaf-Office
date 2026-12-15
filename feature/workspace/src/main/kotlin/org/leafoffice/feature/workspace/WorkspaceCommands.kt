@@ -97,6 +97,7 @@ internal class WorkspaceCommander(
             Cmd.Italic -> sheet?.toggleItalic()
             Cmd.FormatCells -> sheet?.let { it.formatPanelOpen = !it.formatPanelOpen }
             Cmd.FormatTable -> sheet?.formatAsTable(0)
+            Cmd.InsertChart -> sheet?.let { it.chartPickerOpen = true }
             Cmd.ZoomIn -> ui.setZoom(id, ui.zoomOf(id) * ZOOM_STEP)
             Cmd.ZoomOut -> ui.setZoom(id, ui.zoomOf(id) / ZOOM_STEP)
             Cmd.Search -> pdf?.let {
@@ -137,7 +138,7 @@ internal class WorkspaceCommander(
             Cmd.Save, Cmd.SaveCopy, Cmd.ExportPdf, Cmd.ExportText, Cmd.ExportCsv -> loaded
             Cmd.AddRow, Cmd.AddColumn, Cmd.AddSheet, Cmd.SortAsc, Cmd.SortDesc,
             Cmd.Cut, Cmd.Copy, Cmd.Paste, Cmd.ClearCells, Cmd.FreezePanes,
-            Cmd.Bold, Cmd.Italic, Cmd.FormatCells, Cmd.FormatTable -> loaded
+            Cmd.Bold, Cmd.Italic, Cmd.FormatCells, Cmd.FormatTable, Cmd.InsertChart -> loaded
             Cmd.UndoMarkup -> pdf?.canUndoAnnotation == true
             Cmd.SaveMarkup -> pdf?.canUndoAnnotation == true && !pdf.exporting
             else -> true
