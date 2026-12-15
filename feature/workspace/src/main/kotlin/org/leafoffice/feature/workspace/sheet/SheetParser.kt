@@ -524,7 +524,11 @@ internal fun parseUntrustedXml(bytes: ByteArray, handler: DefaultHandler) {
         "http://xml.org/sax/features/external-general-entities",
         "http://xml.org/sax/features/external-parameter-entities",
     )) {
-        runCatching { factory.setFeature(feature, false) }
+        try {
+            factory.setFeature(feature, false)
+        } catch (_: Exception) {
+            // Parser without this feature: it has no external entity support to switch off.
+        }
     }
     factory.newSAXParser().parse(ByteArrayInputStream(bytes), handler)
 }

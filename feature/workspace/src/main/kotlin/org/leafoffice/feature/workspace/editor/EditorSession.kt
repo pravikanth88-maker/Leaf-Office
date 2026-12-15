@@ -192,10 +192,12 @@ internal suspend fun writeBytes(context: Context, uri: Uri, bytes: ByteArray): B
 
 /** Keeps access to a file the user just created, so Save can keep writing to it later. */
 internal fun keepAccess(context: Context, uri: Uri) {
-    runCatching {
+    try {
         context.contentResolver.takePersistableUriPermission(
             uri,
             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
         )
+    } catch (_: SecurityException) {
+        // Some providers grant only for this session; saving still works until the app closes.
     }
 }

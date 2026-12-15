@@ -142,7 +142,7 @@ internal fun PageCurlBook(
                             .graphicsLayer {
                                 alpha = if (shown) 1f else 0f
                                 if (isFront) {
-                                    val keep = foldOf(state.corner.value, turn!!.cornerY, w, h)?.keep
+                                    val keep = foldOf(state.corner.value, turn.cornerY, w, h)?.keep
                                     if (keep != null) {
                                         clip = true
                                         shape = GenericShape { _, _ -> addPolygon(keep) }

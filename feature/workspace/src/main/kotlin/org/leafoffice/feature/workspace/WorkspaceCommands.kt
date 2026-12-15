@@ -328,7 +328,7 @@ internal fun ClosePrompt(ui: WorkspaceUi, commander: WorkspaceCommander, windows
                         val base = window.doc.name.substringBeforeLast('.').ifBlank { "Document" }
                         ui.fileRequest = FileRequest(window.id, FilePurpose.PdfMarkup, "application/pdf", "$base (marked up).pdf", closeAfter = true)
                     }
-                    editor != null -> commander.save(editor, closeAfter = true)
+                    else -> commander.save(editor, closeAfter = true)
                 }
             }) { Text(if (markupOnly || !canSaveInPlace) "Save a copy…" else "Save") }
         },
