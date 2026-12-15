@@ -20,6 +20,7 @@ PDF
 • Fast, smooth reading with page thumbnails and full-text search
 • Highlight, draw, add notes and sign, then save a marked-up copy
 • Export pages as high-resolution PNG images (up to 600 DPI)
+• Pull tables out of a PDF into an Excel workbook, and save its pictures as image files
 • Night pages and a book-style reading mode with page turns
 
 Spreadsheets (Excel .xlsx, CSV)
@@ -30,7 +31,8 @@ Spreadsheets (Excel .xlsx, CSV)
 • Save back to the original Excel file, or export to PDF or CSV
 
 Documents (Word .docx, text)
-• Read and edit Word documents and plain text, export to PDF
+• Read and edit Word documents and plain text
+• Export to PDF with the document's tables and pictures
 
 Made for tablets and S Pen
 • A desktop-style workspace on tablets: tabs, split view, minimize to a dock

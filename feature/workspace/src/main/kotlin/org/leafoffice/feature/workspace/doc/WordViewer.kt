@@ -1,6 +1,15 @@
 package org.leafoffice.feature.workspace.doc
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Box
@@ -96,7 +105,7 @@ internal fun WordViewer(
                         },
                         status = session.status,
                         hint = if (session.editing && session.keepsOriginal) {
-                            "Text-only editing: Save makes a .docx copy and leaves the original untouched."
+                            "Text, tables and pictures are kept, not formatting: Save makes a .docx copy and leaves the original untouched."
                         } else null,
                     ) {
                         if (!ribbon) {
@@ -163,7 +172,12 @@ internal fun WordViewer(
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(LeafSpacing.xl),
                                 ) {
                                     itemsIndexed(lines) { _, line ->
-                                        DocLine(line, ink, zoom)
+                                        val picture = pictureName(line, session.pictures)
+                                        when {
+                                            picture != null -> DocPicture(session.pictures.getValue(picture), session.images[picture], zoom)
+                                            line.startsWith(TABLE_PREFIX) -> DocTableRow(tableCells(line), ink, zoom)
+                                            else -> DocLine(line, ink, zoom)
+                                        }
                                     }
                                 }
                             }
@@ -194,5 +208,56 @@ private fun DocLine(line: String, ink: Color, zoom: Float) {
         modifier = Modifier
             .then(if (isQuote) Modifier.padding(start = LeafSpacing.m) else Modifier)
             .padding(bottom = (6f * zoom).dp),
+    )
+}
+
+@Composable
+private fun DocTableRow(cells: List<String>, ink: Color, zoom: Float) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        cells.forEach { cell ->
+            Text(
+                cell,
+                fontSize = (13f * zoom).sp,
+                lineHeight = (18f * zoom).sp,
+                color = ink,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .border(0.5.dp, ink.copy(alpha = 0.35f))
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DocPicture(image: DocImage, bytes: ByteArray?, zoom: Float) {
+    val bitmap = remember(bytes) {
+        bytes?.let {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size, bounds)
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1600) sample *= 2
+            runCatching {
+                android.graphics.BitmapFactory.decodeByteArray(
+                    it, 0, it.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample },
+                )?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    if (bitmap == null) {
+        Text("[Picture: ${image.name}]", fontStyle = FontStyle.Italic, modifier = Modifier.padding(vertical = 4.dp))
+        return
+    }
+    val (w, _) = pictureSizePt(image, bytes)
+    Image(
+        bitmap,
+        contentDescription = image.name,
+        contentScale = ContentScale.Fit,
+        modifier = Modifier
+            .padding(vertical = (6f * zoom).dp)
+            .widthIn(max = (w * 1.33f * zoom).dp)
+            .fillMaxWidth()
+            .aspectRatio(bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)),
     )
 }

@@ -8,8 +8,8 @@
 | v0.3 | Spreadsheets: open/edit xlsx and csv, ~100 common formulas, save as xlsx |
 | v0.4 | Documents: open docx with good fidelity; e-reader mode (EPUB & reflowable formats) |
 | v0.5 | Documents: edit text, styles, lists, tables, images; cross-format "Save As" / transform |
-| **v1.0** | First Play release: Settings screen, animation speed and window effects, Excel editing with formula suggestions and safe save in place, selection stats, format as table, PDF page export to PNG, linked folders with subfolders, clear recents. See `PROGRESS.md` |
-| v1.1 | Own PDF engine first milestones (P4.2), PDF table extraction to Excel (P4.3), embedded image extraction (P4.4), editors moved to the new `TextFieldState` text input, crop-and-share screen capture polish |
+| **v1.0** | First Play release: Settings screen, animation speed and window effects, Excel editing with formula suggestions and safe save in place, selection stats, format as table, PDF page export to PNG, PDF table extraction to Excel, PDF picture extraction, Word to PDF with tables and pictures, linked folders with subfolders, clear recents. See `PROGRESS.md` |
+| v1.1 | Own PDF engine rendering milestones (P4.2), editors moved to the new `TextFieldState` text input, crop-and-share screen capture polish |
 | Later | Own PDF renderer replaces PDFium (plus PDF table/image extraction to Excel/Word & image-to-PDF creation), **Library Bank/Broker Statement auto-picker** (folder watch via SAF on Android / filesystem on Desktop, password-protected PDF handling, transaction table extraction → Excel/CSV, local financial analytics engine), OCR (Tesseract), camera scan, presentations (view), desktop app |
 
 v0.1 status: the PDF reader opens, scrolls, pinch/double-tap zooms, counts pages, searches

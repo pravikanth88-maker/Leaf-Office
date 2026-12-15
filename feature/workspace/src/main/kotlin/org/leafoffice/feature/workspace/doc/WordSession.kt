@@ -1,17 +1,7 @@
 package org.leafoffice.feature.workspace.doc
 
 import android.content.Context
-import android.graphics.Paint
-import android.graphics.Typeface
-import android.graphics.pdf.PdfDocument
 import android.net.Uri
-import android.text.Layout
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.StaticLayout
-import android.text.TextPaint
-import android.text.style.RelativeSizeSpan
-import android.text.style.StyleSpan
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,7 +28,7 @@ internal fun wordCount(text: String): Int {
     var count = 0
     var inWord = false
     for (c in text) {
-        if (c.isWhitespace()) inWord = false
+        if (c.isWhitespace() || c == '|') inWord = false
         else if (!inWord) {
             inWord = true
             count++
@@ -72,6 +62,12 @@ internal class WordSession(windowId: Long, doc: DocumentRef) : EditorSession(win
 
     val draft = DraftText()
 
+    /** The document's pictures by file name, as picture lines in the draft name them. */
+    var pictures: Map<String, DocImage> = emptyMap()
+        private set
+    var images: Map<String, ByteArray> = emptyMap()
+        private set
+
     override val isLoaded: Boolean get() = load == Load.Ready
     override val canUndo: Boolean get() = draft.canUndo
     override val canRedo: Boolean get() = draft.canRedo
@@ -96,7 +92,7 @@ internal class WordSession(windowId: Long, doc: DocumentRef) : EditorSession(win
             load = Load.Error("Leaf Office can't reach this file anymore. Open it again from your files.")
             return
         }
-        if (parsed.paragraphs.isEmpty()) {
+        if (parsed.blocks.isEmpty()) {
             load = Load.Error(
                 if (doc.name.endsWith(".doc", ignoreCase = true)) {
                     "Old Word (.doc) files can't be opened yet. Save it as .docx in another app first."
@@ -106,8 +102,9 @@ internal class WordSession(windowId: Long, doc: DocumentRef) : EditorSession(win
             )
             return
         }
-        val text = parsed.paragraphs.joinToString("\n") { p -> if (p.isHeading) HEADING_PREFIX + p.text else p.text }
-        draft.reset(text)
+        images = parsed.images
+        pictures = parsed.blocks.filterIsInstance<DocImage>().associateBy { it.name }
+        draft.reset(blocksToLines(parsed.blocks))
         val isDocx = doc.name.endsWith(".docx", ignoreCase = true) || !doc.name.contains('.')
         keepsOriginal = !(parsed.lossless && isDocx)
         saveTarget = if (keepsOriginal || doc.readOnlyCopy) null else uri()
@@ -160,11 +157,7 @@ internal class WordSession(windowId: Long, doc: DocumentRef) : EditorSession(win
     }
 
     override fun saveBytes(): ByteArray {
-        val paragraphs = draft.text.split('\n').map { line ->
-            if (line.startsWith(HEADING_PREFIX)) DocParagraph(line.removePrefix(HEADING_PREFIX), isHeading = true)
-            else DocParagraph(line, isHeading = false)
-        }
-        return DocxCodec.toDocxBytes(paragraphs)
+        return DocxCodec.toDocxBytes(linesToBlocks(draft.text, pictures), images)
     }
 
     override val copyMime: String = DOCX_MIME
@@ -172,7 +165,7 @@ internal class WordSession(windowId: Long, doc: DocumentRef) : EditorSession(win
     override fun copyName(): String = "${baseName()}.docx"
 
     override suspend fun export(context: Context, uri: Uri, purpose: FilePurpose): Boolean = when (purpose) {
-        FilePurpose.ExportPdf -> exportPdf(context, draft.text, uri)
+        FilePurpose.ExportPdf -> exportWordPdf(context, draft.text, pictures, images, uri)
         FilePurpose.ExportText -> writeBytes(context, uri, plainText(draft.text).toByteArray(Charsets.UTF_8))
         else -> false
     }
@@ -181,69 +174,3 @@ internal class WordSession(windowId: Long, doc: DocumentRef) : EditorSession(win
 /** The draft without the heading and quote markers (bullets stay: they are part of the text). */
 private fun plainText(draft: String): String =
     draft.split('\n').joinToString("\n") { it.removePrefix(HEADING_PREFIX).removePrefix(QUOTE_PREFIX) }
-
-/** A4 PDF with real headings (bold, larger) and italic quotes, paginated by line. */
-private suspend fun exportPdf(context: Context, draft: String, outUri: Uri): Boolean = withContext(Dispatchers.Default) {
-    val styled = SpannableStringBuilder()
-    draft.split('\n').forEachIndexed { i, line ->
-        if (i > 0) styled.append('\n')
-        val start = styled.length
-        when {
-            line.startsWith(HEADING_PREFIX) -> {
-                styled.append(line.removePrefix(HEADING_PREFIX))
-                styled.setSpan(StyleSpan(Typeface.BOLD), start, styled.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                styled.setSpan(RelativeSizeSpan(1.4f), start, styled.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            line.startsWith(QUOTE_PREFIX) -> {
-                styled.append(line.removePrefix(QUOTE_PREFIX))
-                styled.setSpan(StyleSpan(Typeface.ITALIC), start, styled.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            else -> styled.append(line)
-        }
-    }
-    val pdf = PdfDocument()
-    try {
-        val pageW = 595
-        val pageH = 842
-        val margin = 56
-        val contentW = pageW - margin * 2
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.BLACK
-            textSize = 11.5f
-        }
-        val layout = StaticLayout.Builder.obtain(styled, 0, styled.length, paint, contentW)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setLineSpacing(3f, 1.15f)
-            .build()
-        val maxContentH = pageH - margin * 2
-        var lineIdx = 0
-        var pageNum = 1
-        do {
-            val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum++).create())
-            if (layout.lineCount > 0) {
-                val startY = layout.getLineTop(lineIdx)
-                var endLine = lineIdx
-                while (endLine < layout.lineCount && layout.getLineBottom(endLine) - startY <= maxContentH) endLine++
-                if (endLine == lineIdx) endLine++
-                val canvas = page.canvas
-                canvas.save()
-                canvas.translate(margin.toFloat(), margin.toFloat() - startY)
-                canvas.clipRect(0, startY, contentW, layout.getLineBottom(endLine - 1))
-                layout.draw(canvas)
-                canvas.restore()
-                lineIdx = endLine
-            }
-            pdf.finishPage(page)
-        } while (lineIdx < layout.lineCount)
-
-        withContext(Dispatchers.IO) {
-            runCatching {
-                context.contentResolver.openOutputStream(outUri, "wt")?.use { pdf.writeTo(it) } != null
-            }.getOrDefault(false)
-        }
-    } catch (_: Exception) {
-        false
-    } finally {
-        pdf.close()
-    }
-}
