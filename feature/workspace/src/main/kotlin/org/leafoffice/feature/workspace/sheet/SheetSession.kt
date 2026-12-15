@@ -48,6 +48,8 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
     var active by mutableStateOf(CellRef(0, 0))
     var editingInPlace by mutableStateOf(false)
     var extraCols by mutableIntStateOf(0)
+    var evaluatedCache by mutableStateOf<Map<CellRef, String>>(emptyMap())
+        private set
 
     val selectedRow: Int get() = active.row
     val selectedCol: Int get() = active.col
@@ -105,7 +107,18 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         keepsOriginal = !(csv || safeToOverwrite)
         saveTarget = if (keepsOriginal) null else Uri.parse(doc.uri)
         formulaText = parsed.first().rows.firstOrNull()?.firstOrNull().orEmpty()
+        recalculate()
         load = Load.Ready
+    }
+
+    private fun recalculate() {
+        evaluatedCache = FormulaEngine.recalculateSheet(sheets, selectedSheet)
+    }
+
+    fun displayValue(row: Int, col: Int): String {
+        val raw = rawAt(row, col)
+        if (!raw.startsWith("=")) return raw
+        return evaluatedCache[CellRef(row, col)] ?: FormulaEngine.evaluate(raw, sheet.rows, sheets, selectedSheet, CellRef(row, col))
     }
 
     private fun mutate(transform: (List<SheetTable>) -> List<SheetTable>) {
@@ -114,6 +127,7 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         if (after == before) return
         history.record(before)
         sheets = after
+        recalculate()
         dirty = true
         status = null
     }
@@ -121,6 +135,7 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
     override fun undo() {
         sheets = history.undo(sheets) ?: return
         selectedSheet = selectedSheet.coerceIn(0, sheets.lastIndex)
+        recalculate()
         syncFormula()
         dirty = true
     }
@@ -128,6 +143,7 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
     override fun redo() {
         sheets = history.redo(sheets) ?: return
         selectedSheet = selectedSheet.coerceIn(0, sheets.lastIndex)
+        recalculate()
         syncFormula()
         dirty = true
     }
@@ -200,6 +216,56 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         selectedSheet = index.coerceIn(0, sheets.lastIndex)
         active = CellRef(0, 0)
         selection = CellRange(0, 0, 0, 0)
+        recalculate()
+        syncFormula()
+    }
+
+    fun insertPointRef(refText: String) {
+        if (!formulaText.startsWith("=")) return
+        val last = formulaText.lastOrNull()
+        val needsComma = last != null && (last.isLetterOrDigit() || last == ')' || last == '$')
+        formulaText = if (needsComma) "$formulaText,$refText" else "$formulaText$refText"
+    }
+
+    fun fillSelectionTo(end: CellRef) {
+        val norm = selection.normalized()
+        val targetRow = end.row.coerceAtLeast(norm.bottom)
+        val targetCol = end.col.coerceAtLeast(norm.right)
+        val vertical = (targetRow - norm.bottom) >= (targetCol - norm.right)
+        if (vertical && targetRow > norm.bottom) {
+            val count = targetRow - norm.bottom
+            mutate { all ->
+                val table = all.getOrNull(selectedSheet) ?: return@mutate all
+                val rows = table.rows.map { it.toMutableList() }.toMutableList()
+                while (rows.size <= targetRow) rows.add(mutableListOf())
+                for (c in norm.left..norm.right) {
+                    val seed = (norm.top..norm.bottom).map { r -> rows[r].getOrNull(c).orEmpty() }
+                    val filled = fillSeriesValues(seed, count, vertical = true)
+                    filled.forEachIndexed { idx, v ->
+                        val r = norm.bottom + 1 + idx
+                        while (rows[r].size <= c) rows[r].add("")
+                        rows[r][c] = v
+                    }
+                }
+                all.toMutableList().apply { set(selectedSheet, table.copy(rows = rows.map { it.toList() })) }
+            }
+            selection = CellRange(norm.top, norm.left, targetRow, norm.right)
+        } else if (!vertical && targetCol > norm.right) {
+            val count = targetCol - norm.right
+            mutate { all ->
+                val table = all.getOrNull(selectedSheet) ?: return@mutate all
+                val rows = table.rows.map { it.toMutableList() }.toMutableList()
+                for (r in norm.top..norm.bottom) {
+                    while (rows.size <= r) rows.add(mutableListOf())
+                    val seed = (norm.left..norm.right).map { c -> rows[r].getOrNull(c).orEmpty() }
+                    val filled = fillSeriesValues(seed, count, vertical = false)
+                    while (rows[r].size <= targetCol) rows[r].add("")
+                    filled.forEachIndexed { idx, v -> rows[r][norm.right + 1 + idx] = v }
+                }
+                all.toMutableList().apply { set(selectedSheet, table.copy(rows = rows.map { it.toList() })) }
+            }
+            selection = CellRange(norm.top, norm.left, norm.bottom, targetCol)
+        }
         syncFormula()
     }
 

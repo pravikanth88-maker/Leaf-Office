@@ -68,6 +68,8 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -290,6 +292,8 @@ internal fun SheetGrid(
             if (norm.rowCount > 1 || norm.colCount > 1) {
                 if ((pos - Offset(leftX, topY)).getDistance() <= hitPx) return 1
                 if ((pos - Offset(rightX, bottomY)).getDistance() <= hitPx) return 2
+            } else {
+                if ((pos - Offset(rightX, bottomY)).getDistance() <= hitPx) return 3 // fill handle
             }
             return 0
         }
@@ -353,6 +357,24 @@ internal fun SheetGrid(
                         }
 
                         val handleHit = handleCornerHit(downPos)
+                        if (handleHit == 3) {
+                            var target = session.active
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!ch.pressed) {
+                                    session.fillSelectionTo(target)
+                                    break
+                                }
+                                if (ch.positionChanged()) {
+                                    val r = screenToGridRow(ch.position.y.coerceAtLeast(colHeaderHeightPx))
+                                    val c = screenToGridCol(ch.position.x.coerceAtLeast(rowNumWidthPx))
+                                    target = CellRef(r, c)
+                                    ch.consume()
+                                }
+                            }
+                            return@awaitEachGesture
+                        }
                         if (handleHit != 0) {
                             val norm = session.selection.normalized()
                             val fixedCorner = if (handleHit == 1) CellRef(norm.bottom, norm.right) else CellRef(norm.top, norm.left)
@@ -470,7 +492,9 @@ internal fun SheetGrid(
                                     val r = screenToGridRow(downPos.y)
                                     val c = screenToGridCol(downPos.x)
                                     val tapped = CellRef(r, c)
-                                    if (downTime - lastTapTimeMs < viewConfig.doubleTapTimeoutMillis && lastTapCell == tapped) {
+                                    if (session.editingInPlace && session.formulaText.startsWith("=")) {
+                                        session.insertPointRef(a1(tapped))
+                                    } else if (downTime - lastTapTimeMs < viewConfig.doubleTapTimeoutMillis && lastTapCell == tapped) {
                                         session.select(r, c)
                                         session.startEditing()
                                         lastTapTimeMs = 0L
@@ -563,7 +587,7 @@ internal fun SheetGrid(
 
                             val raw = row?.getOrNull(c).orEmpty()
                             if (raw.isNotEmpty()) {
-                                val display = FormulaEngine.evaluate(raw, rows)
+                                val display = session.displayValue(r, c)
                                 val isNum = display.toDoubleOrNull() != null
                                 val align = style?.hAlign ?: HAlign.Auto
                                 val rightAlign = align == HAlign.Right || (align == HAlign.Auto && isNum)
@@ -690,15 +714,36 @@ internal fun SheetGrid(
             drawRect(headerBgColor, Offset.Zero, Size(rowNumWidthPx, colHeaderHeightPx))
             drawRect(gridLineColor, Offset.Zero, Size(rowNumWidthPx, colHeaderHeightPx), style = Stroke(width = 1f))
 
-            // 8. Corner selection handles when range > 1 cell
+            // 8. Point-mode formula reference outlines & selection/fill handles
+            if (session.editingInPlace && session.formulaText.startsWith("=")) {
+                val refs = extractFormulaRefs(session.formulaText)
+                refs.forEachIndexed { idx, ref ->
+                    val nRef = ref.normalized()
+                    val color = formulaRefPalette[idx % formulaRefPalette.size]
+                    val rLeft = rowNumWidthPx + colOffsets.leftPx(nRef.left) - (if (nRef.left < frozenCols) 0f else sx)
+                    val rTop = colHeaderHeightPx + nRef.top * rowHeightPx - (if (nRef.top < frozenRows) 0f else sy)
+                    val rRight = rowNumWidthPx + colOffsets.leftPx(nRef.right) + colOffsets.widthPx(nRef.right) - (if (nRef.right < frozenCols) 0f else sx)
+                    val rBottom = colHeaderHeightPx + (nRef.bottom + 1) * rowHeightPx - (if (nRef.bottom < frozenRows) 0f else sy)
+                    drawRect(
+                        color = color,
+                        topLeft = Offset(rLeft, rTop),
+                        size = Size(rRight - rLeft, rBottom - rTop),
+                        style = Stroke(width = 2.dp.toPx()),
+                    )
+                }
+            }
+
+            val leftX = rowNumWidthPx + colOffsets.leftPx(normSel.left) - (if (normSel.left < frozenCols) 0f else sx)
+            val topY = colHeaderHeightPx + normSel.top * rowHeightPx - (if (normSel.top < frozenRows) 0f else sy)
+            val rightX = rowNumWidthPx + colOffsets.leftPx(normSel.right) + colOffsets.widthPx(normSel.right) - (if (normSel.right < frozenCols) 0f else sx)
+            val bottomY = colHeaderHeightPx + (normSel.bottom + 1) * rowHeightPx - (if (normSel.bottom < frozenRows) 0f else sy)
             if (normSel.rowCount > 1 || normSel.colCount > 1) {
-                val leftX = rowNumWidthPx + colOffsets.leftPx(normSel.left) - (if (normSel.left < frozenCols) 0f else sx)
-                val topY = colHeaderHeightPx + normSel.top * rowHeightPx - (if (normSel.top < frozenRows) 0f else sy)
-                val rightX = rowNumWidthPx + colOffsets.leftPx(normSel.right) + colOffsets.widthPx(normSel.right) - (if (normSel.right < frozenCols) 0f else sx)
-                val bottomY = colHeaderHeightPx + (normSel.bottom + 1) * rowHeightPx - (if (normSel.bottom < frozenRows) 0f else sy)
                 val rPx = 6f * dpToPx
                 drawCircle(activeBorderColor, radius = rPx, center = Offset(leftX, topY))
                 drawCircle(activeBorderColor, radius = rPx, center = Offset(rightX, bottomY))
+            } else {
+                val sq = 8f * dpToPx
+                drawRect(activeBorderColor, topLeft = Offset(rightX - sq / 2f, bottomY - sq / 2f), size = Size(sq, sq))
             }
         }
 
@@ -709,9 +754,18 @@ internal fun SheetGrid(
             val cellTopPx = colHeaderHeightPx + act.row * rowHeightPx - (if (act.row < frozenRows) 0f else scrollY.value)
             val cellWidthDp = with(density) { colOffsets.widthPx(act.col).toDp() }
             val cellHeightDp = with(density) { rowHeightPx.toDp() }
+            var tfv by remember(act) {
+                mutableStateOf(TextFieldValue(session.formulaText, TextRange(session.formulaText.length)))
+            }
+            if (tfv.text != session.formulaText) {
+                tfv = TextFieldValue(session.formulaText, TextRange(session.formulaText.length))
+            }
             BasicTextField(
-                value = session.formulaText,
-                onValueChange = { session.formulaText = it },
+                value = tfv,
+                onValueChange = {
+                    tfv = it
+                    session.formulaText = it.text
+                },
                 singleLine = true,
                 textStyle = TextStyle(color = defaultTextColor, fontSize = baseFontSp.sp),
                 cursorBrush = SolidColor(activeBorderColor),

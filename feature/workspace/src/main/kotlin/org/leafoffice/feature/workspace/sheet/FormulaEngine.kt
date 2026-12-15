@@ -1,25 +1,26 @@
 package org.leafoffice.feature.workspace.sheet
 
-import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.pow
-import kotlin.math.round
-import kotlin.math.sqrt
 
 /**
- * Lightweight, zero-dependency spreadsheet formula evaluator supporting Excel / OpenFormula
- * arithmetic, comparisons, cell/range references, cycle detection, and common Math, Logic,
- * Statistical, and Text functions.
+ * Spreadsheet formula evaluator supporting arithmetic, comparisons, A:A / 1:1 / cross-sheet
+ * references, array literals `{...}`, `#CIRC!` cycle detection, and ~100 functions.
  */
 internal object FormulaEngine {
 
-    fun evaluate(raw: String, rows: List<List<String>>): String {
+    fun evaluate(
+        raw: String,
+        rows: List<List<String>>,
+        allSheets: List<SheetTable> = emptyList(),
+        currentSheetIndex: Int = 0,
+        currentCell: CellRef = CellRef(0, 0),
+    ): String {
         if (!raw.startsWith("=")) return raw
         val expr = raw.drop(1).trim()
         if (expr.isEmpty()) return ""
+        val sheets = if (allSheets.isNotEmpty()) allSheets else listOf(SheetTable("Sheet1", rows))
         return try {
-            val result = Parser(expr, rows, mutableSetOf()).parseExpression()
+            val result = Parser(expr, sheets, currentSheetIndex, currentCell, mutableSetOf()).parseExpression()
             formatValue(result)
         } catch (e: FormulaException) {
             e.code
@@ -28,15 +29,41 @@ internal object FormulaEngine {
         }
     }
 
-    private fun evaluateCell(row: Int, col: Int, rows: List<List<String>>, visited: MutableSet<Pair<Int, Int>>): Value {
-        if (row < 0 || col < 0) throw FormulaException("#REF!")
-        val key = row to col
-        if (!visited.add(key)) throw FormulaException("#CYCLE!")
+    fun recalculateSheet(allSheets: List<SheetTable>, sheetIndex: Int): Map<CellRef, String> {
+        val table = allSheets.getOrNull(sheetIndex) ?: return emptyMap()
+        return buildMap {
+            table.rows.forEachIndexed { r, row ->
+                row.forEachIndexed { c, raw ->
+                    if (raw.startsWith("=")) {
+                        put(CellRef(r, c), evaluate(raw, table.rows, allSheets, sheetIndex, CellRef(r, c)))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun evaluateCell(
+        sheetIndex: Int,
+        row: Int,
+        col: Int,
+        sheets: List<SheetTable>,
+        visited: MutableSet<Pair<Int, CellRef>>,
+    ): Value {
+        if (sheetIndex !in sheets.indices || row < 0 || col < 0) return Value.Err("#REF!")
+        val cell = CellRef(row, col)
+        val key = sheetIndex to cell
+        if (!visited.add(key)) throw FormulaException("#CIRC!")
         return try {
-            val raw = rows.getOrNull(row)?.getOrNull(col).orEmpty()
+            val raw = sheets[sheetIndex].rows.getOrNull(row)?.getOrNull(col).orEmpty()
             if (raw.startsWith("=")) {
                 val expr = raw.drop(1).trim()
-                if (expr.isEmpty()) Value.Empty else Parser(expr, rows, visited).parseExpression()
+                if (expr.isEmpty()) Value.Empty
+                else try {
+                    Parser(expr, sheets, sheetIndex, cell, visited).parseExpression()
+                } catch (e: FormulaException) {
+                    if (e.code == "#CIRC!") throw e
+                    Value.Err(e.code)
+                }
             } else if (raw.isEmpty()) {
                 Value.Empty
             } else {
@@ -51,92 +78,52 @@ internal object FormulaEngine {
         }
     }
 
-    private fun formatValue(v: Value): String = when (v) {
-        Value.Empty -> "0"
-        is Value.Bool -> if (v.b) "TRUE" else "FALSE"
-        is Value.Str -> v.s
-        is Value.Num -> {
-            if (v.d.isNaN() || v.d.isInfinite()) "#NUM!"
-            else if (v.d % 1.0 == 0.0 && abs(v.d) < 1e15) v.d.toLong().toString()
-            else String.format("%.4f", v.d).trimEnd('0').trimEnd('.')
-        }
-        is Value.Range -> v.values.firstOrNull()?.let(::formatValue) ?: "0"
-    }
-
-    private sealed interface Value {
-        data object Empty : Value
-        data class Num(val d: Double) : Value
-        data class Str(val s: String) : Value
-        data class Bool(val b: Boolean) : Value
-        data class Range(val values: List<Value>) : Value
-
-        fun asDouble(): Double = when (this) {
-            Empty -> 0.0
-            is Num -> d
-            is Bool -> if (b) 1.0 else 0.0
-            is Str -> s.toDoubleOrNull() ?: throw FormulaException("#VALUE!")
-            is Range -> values.firstOrNull()?.asDouble() ?: 0.0
-        }
-
-        fun asString(): String = when (this) {
-            Empty -> ""
-            is Str -> s
-            is Bool -> if (b) "TRUE" else "FALSE"
-            is Num -> formatValue(this)
-            is Range -> values.firstOrNull()?.asString().orEmpty()
-        }
-
-        fun asBool(): Boolean = when (this) {
-            Empty -> false
-            is Bool -> b
-            is Num -> d != 0.0
-            is Str -> s.equals("TRUE", ignoreCase = true)
-            is Range -> values.firstOrNull()?.asBool() ?: false
-        }
-    }
-
-    private class FormulaException(val code: String) : RuntimeException(code)
-
     private class Parser(
         private val input: String,
-        private val rows: List<List<String>>,
-        private val visited: MutableSet<Pair<Int, Int>>,
+        private val sheets: List<SheetTable>,
+        private val currentSheetIndex: Int,
+        private val currentCell: CellRef,
+        private val visited: MutableSet<Pair<Int, CellRef>>,
     ) {
         private var pos = 0
 
-        fun parseExpression(): Value {
-            val v = parseComparison()
-            skipWs()
-            return v
-        }
+        fun parseExpression(): Value = parseComparison()
 
         private fun parseComparison(): Value {
-            var left = parseAddSub()
+            var left = parseConcat()
             while (true) {
                 skipWs()
                 val op = when {
-                    match("<>") -> "<>"
-                    match("!=") -> "<>"
-                    match("<=") -> "<="
                     match(">=") -> ">="
+                    match("<=") -> "<="
+                    match("<>") -> "<>"
                     match("=") -> "="
-                    match("<") -> "<"
                     match(">") -> ">"
+                    match("<") -> "<"
                     else -> break
                 }
-                val right = parseAddSub()
-                val cmp = compareValues(left, right)
+                val right = parseConcat()
+                val cmp = FormulaFunctions.compareValues(left, right)
                 left = Value.Bool(
                     when (op) {
                         "=" -> cmp == 0
                         "<>" -> cmp != 0
-                        "<" -> cmp < 0
-                        "<=" -> cmp <= 0
                         ">" -> cmp > 0
+                        "<" -> cmp < 0
                         ">=" -> cmp >= 0
+                        "<=" -> cmp <= 0
                         else -> false
                     },
                 )
+            }
+            return left
+        }
+
+        private fun parseConcat(): Value {
+            var left = parseAddSub()
+            while (match("&")) {
+                val right = parseAddSub()
+                left = Value.Str(left.asString() + right.asString())
             }
             return left
         }
@@ -148,7 +135,6 @@ internal object FormulaEngine {
                 left = when {
                     match("+") -> Value.Num(left.asDouble() + parseMulDiv().asDouble())
                     match("-") -> Value.Num(left.asDouble() - parseMulDiv().asDouble())
-                    match("&") -> Value.Str(left.asString() + parseMulDiv().asString())
                     else -> break
                 }
             }
@@ -162,9 +148,9 @@ internal object FormulaEngine {
                 left = when {
                     match("*") -> Value.Num(left.asDouble() * parsePower().asDouble())
                     match("/") -> {
-                        val denom = parsePower().asDouble()
-                        if (denom == 0.0) throw FormulaException("#DIV/0!")
-                        Value.Num(left.asDouble() / denom)
+                        val d = parsePower().asDouble()
+                        if (d == 0.0) throw FormulaException("#DIV/0!")
+                        Value.Num(left.asDouble() / d)
                     }
                     else -> break
                 }
@@ -175,276 +161,203 @@ internal object FormulaEngine {
         private fun parsePower(): Value {
             val base = parseUnary()
             skipWs()
-            return if (match("^")) {
-                Value.Num(base.asDouble().pow(parsePower().asDouble()))
-            } else {
-                base
-            }
+            return if (match("^")) Value.Num(base.asDouble().pow(parsePower().asDouble())) else base
         }
 
         private fun parseUnary(): Value {
             skipWs()
-            return when {
-                match("-") -> Value.Num(-parseUnary().asDouble())
-                match("+") -> Value.Num(parseUnary().asDouble())
-                else -> parsePostfix()
-            }
-        }
-
-        private fun parsePostfix(): Value {
-            val v = parsePrimary()
-            skipWs()
-            return if (match("%")) Value.Num(v.asDouble() / 100.0) else v
+            if (match("-")) return Value.Num(-parseUnary().asDouble())
+            if (match("+")) return Value.Num(parseUnary().asDouble())
+            return parsePrimary()
         }
 
         private fun parsePrimary(): Value {
             skipWs()
             if (pos >= input.length) throw FormulaException("#ERR!")
-            val ch = input[pos]
 
-            if (ch == '(') {
-                pos++
-                val v = parseComparison()
-                skipWs()
+            if (match("(")) {
+                val inner = parseExpression()
                 if (!match(")")) throw FormulaException("#ERR!")
-                return v
+                return inner
             }
 
-            if (ch == '"') {
+            if (match("{")) {
+                val vals = mutableListOf<Value>()
+                if (!match("}")) {
+                    while (true) {
+                        vals.add(parseExpression())
+                        skipWs()
+                        if (match(",") || match(";")) continue
+                        break
+                    }
+                    if (!match("}")) throw FormulaException("#ERR!")
+                }
+                return Value.Range(vals, rowCount = 1, colCount = vals.size)
+            }
+
+            if (input[pos] == '"') {
                 pos++
                 val sb = StringBuilder()
-                while (pos < input.length && input[pos] != '"') {
-                    sb.append(input[pos++])
+                while (pos < input.length) {
+                    val ch = input[pos++]
+                    if (ch == '"') {
+                        if (pos < input.length && input[pos] == '"') sb.append('"').also { pos++ } else break
+                    } else sb.append(ch)
                 }
-                if (pos < input.length) pos++
                 return Value.Str(sb.toString())
             }
 
-            if (ch.isDigit() || ch == '.') {
+            if (input[pos].isDigit() || input[pos] == '.') {
                 val start = pos
                 while (pos < input.length && (input[pos].isDigit() || input[pos] == '.')) pos++
-                return Value.Num(input.substring(start, pos).toDoubleOrNull() ?: throw FormulaException("#VALUE!"))
-            }
-
-            if (ch.isLetter() || ch == '$') {
-                val start = pos
-                while (pos < input.length && (input[pos].isLetterOrDigit() || input[pos] == '$' || input[pos] == '_')) {
+                // Check for row range e.g. 1:5
+                if (pos < input.length && input[pos] == ':' && !input.substring(start, pos).contains('.')) {
                     pos++
-                }
-                val ident = input.substring(start, pos)
-                skipWs()
-                if (pos < input.length && input[pos] == '(') {
-                    pos++ // consume '('
-                    val args = mutableListOf<Value>()
-                    skipWs()
-                    if (pos < input.length && input[pos] != ')') {
-                        while (true) {
-                            args.add(parseComparison())
-                            skipWs()
-                            if (match(",")) continue
-                            break
-                        }
-                    }
-                    if (!match(")")) throw FormulaException("#ERR!")
-                    return callFunction(ident.uppercase(), args)
-                }
-
-                // Check for range A1:B5
-                if (match(":")) {
-                    val startRef = parseCellRef(ident) ?: throw FormulaException("#REF!")
-                    skipWs()
                     val endStart = pos
-                    while (pos < input.length && (input[pos].isLetterOrDigit() || input[pos] == '$')) pos++
-                    val endRef = parseCellRef(input.substring(endStart, pos)) ?: throw FormulaException("#REF!")
-                    val values = mutableListOf<Value>()
-                    for (r in minOf(startRef.first, endRef.first)..maxOf(startRef.first, endRef.first)) {
-                        for (c in minOf(startRef.second, endRef.second)..maxOf(startRef.second, endRef.second)) {
-                            values.add(evaluateCell(r, c, rows, visited))
-                        }
-                    }
-                    return Value.Range(values)
+                    while (pos < input.length && input[pos].isDigit()) pos++
+                    val rA = input.substring(start, endStart - 1).toIntOrNull()?.minus(1) ?: throw FormulaException("#REF!")
+                    val rB = input.substring(endStart, pos).toIntOrNull()?.minus(1) ?: throw FormulaException("#REF!")
+                    return buildRowRange(currentSheetIndex, minOf(rA, rB), maxOf(rA, rB))
                 }
-
-                // Boolean literal or single cell reference
-                return when (ident.uppercase()) {
-                    "TRUE" -> Value.Bool(true)
-                    "FALSE" -> Value.Bool(false)
-                    else -> {
-                        val ref = parseCellRef(ident) ?: throw FormulaException("#NAME?")
-                        evaluateCell(ref.first, ref.second, rows, visited)
-                    }
-                }
+                val num = input.substring(start, pos).toDoubleOrNull() ?: throw FormulaException("#VALUE!")
+                if (match("%")) return Value.Num(num / 100.0)
+                return Value.Num(num)
             }
 
-            throw FormulaException("#ERR!")
-        }
-
-        private fun callFunction(name: String, args: List<Value>): Value {
-            fun flattenNumbers(vs: List<Value>): List<Double> = buildList {
-                for (v in vs) {
-                    when (v) {
-                        is Value.Range -> addAll(flattenNumbers(v.values))
-                        is Value.Num -> add(v.d)
-                        is Value.Bool -> add(if (v.b) 1.0 else 0.0)
-                        Value.Empty, is Value.Str -> Unit
-                    }
-                }
+            // Quoted sheet name: 'My sheet'!B3:C9
+            if (input[pos] == '\'') {
+                val start = pos
+                pos++
+                while (pos < input.length && input[pos] != '\'') pos++
+                if (pos >= input.length) throw FormulaException("#REF!")
+                val sheetName = input.substring(start + 1, pos)
+                pos++ // consume closing quote
+                if (!match("!")) throw FormulaException("#REF!")
+                val targetSheet = sheets.indexOfFirst { it.name.equals(sheetName, ignoreCase = true) }
+                if (targetSheet < 0) throw FormulaException("#REF!")
+                return parseRefAfterSheet(targetSheet)
             }
 
-            fun flattenAll(vs: List<Value>): List<Value> = buildList {
-                for (v in vs) {
-                    if (v is Value.Range) addAll(flattenAll(v.values)) else add(v)
-                }
+            // Identifier: function call, Sheet!Ref, A:A, A1:B5, TRUE/FALSE, or single cell
+            val start = pos
+            while (pos < input.length && (input[pos].isLetterOrDigit() || input[pos] == '$' || input[pos] == '.' || input[pos] == '_')) {
+                pos++
+            }
+            if (pos == start) throw FormulaException("#ERR!")
+            val ident = input.substring(start, pos)
+
+            if (match("!")) {
+                val targetSheet = sheets.indexOfFirst { it.name.equals(ident, ignoreCase = true) }
+                if (targetSheet < 0) throw FormulaException("#REF!")
+                return parseRefAfterSheet(targetSheet)
             }
 
-            return when (name) {
-                "SUM" -> Value.Num(flattenNumbers(args).sum())
-                "AVERAGE", "AVG" -> {
-                    val nums = flattenNumbers(args)
-                    if (nums.isEmpty()) throw FormulaException("#DIV/0!")
-                    Value.Num(nums.average())
-                }
-                "MIN" -> Value.Num(flattenNumbers(args).minOrNull() ?: 0.0)
-                "MAX" -> Value.Num(flattenNumbers(args).maxOrNull() ?: 0.0)
-                "COUNT" -> Value.Num(flattenNumbers(args).size.toDouble())
-                "COUNTA" -> Value.Num(flattenAll(args).count { it != Value.Empty && it.asString().isNotEmpty() }.toDouble())
-                "PRODUCT" -> {
-                    val nums = flattenNumbers(args)
-                    Value.Num(if (nums.isEmpty()) 0.0 else nums.fold(1.0) { acc, d -> acc * d })
-                }
-                "MEDIAN" -> {
-                    val nums = flattenNumbers(args).sorted()
-                    if (nums.isEmpty()) throw FormulaException("#NUM!")
-                    val mid = nums.size / 2
-                    Value.Num(if (nums.size % 2 == 1) nums[mid] else (nums[mid - 1] + nums[mid]) / 2.0)
-                }
-                "ABS" -> Value.Num(abs(args.firstOrNull()?.asDouble() ?: throw FormulaException("#VALUE!")))
-                "SQRT" -> {
-                    val v = args.firstOrNull()?.asDouble() ?: throw FormulaException("#VALUE!")
-                    if (v < 0) throw FormulaException("#NUM!")
-                    Value.Num(sqrt(v))
-                }
-                "POWER", "POW" -> {
-                    val a = args.getOrNull(0)?.asDouble() ?: throw FormulaException("#VALUE!")
-                    val b = args.getOrNull(1)?.asDouble() ?: throw FormulaException("#VALUE!")
-                    Value.Num(a.pow(b))
-                }
-                "MOD" -> {
-                    val a = args.getOrNull(0)?.asDouble() ?: throw FormulaException("#VALUE!")
-                    val b = args.getOrNull(1)?.asDouble() ?: throw FormulaException("#VALUE!")
-                    if (b == 0.0) throw FormulaException("#DIV/0!")
-                    Value.Num(a % b)
-                }
-                "INT" -> Value.Num(floor(args.firstOrNull()?.asDouble() ?: 0.0))
-                "ROUND" -> {
-                    val v = args.getOrNull(0)?.asDouble() ?: 0.0
-                    val digits = args.getOrNull(1)?.asDouble()?.toInt() ?: 0
-                    val factor = 10.0.pow(digits)
-                    Value.Num(round(v * factor) / factor)
-                }
-                "ROUNDUP" -> {
-                    val v = args.getOrNull(0)?.asDouble() ?: 0.0
-                    val digits = args.getOrNull(1)?.asDouble()?.toInt() ?: 0
-                    val factor = 10.0.pow(digits)
-                    Value.Num(ceil(v * factor) / factor)
-                }
-                "ROUNDDOWN" -> {
-                    val v = args.getOrNull(0)?.asDouble() ?: 0.0
-                    val digits = args.getOrNull(1)?.asDouble()?.toInt() ?: 0
-                    val factor = 10.0.pow(digits)
-                    Value.Num(floor(v * factor) / factor)
-                }
-                "IF" -> {
-                    val cond = args.getOrNull(0)?.asBool() ?: false
-                    if (cond) args.getOrNull(1) ?: Value.Empty else args.getOrNull(2) ?: Value.Empty
-                }
-                "AND" -> Value.Bool(flattenAll(args).all { it.asBool() })
-                "OR" -> Value.Bool(flattenAll(args).any { it.asBool() })
-                "NOT" -> Value.Bool(!(args.firstOrNull()?.asBool() ?: false))
-                "SUMIF" -> {
-                    val range = (args.getOrNull(0) as? Value.Range)?.values ?: listOfNotNull(args.getOrNull(0))
-                    val criteria = args.getOrNull(1)?.asString().orEmpty()
-                    val sumRange = (args.getOrNull(2) as? Value.Range)?.values ?: range
-                    var total = 0.0
-                    range.forEachIndexed { idx, v ->
-                        if (matchesCriteria(v, criteria)) {
-                            total += (sumRange.getOrNull(idx) as? Value.Num)?.d
-                                ?: sumRange.getOrNull(idx)?.asString()?.toDoubleOrNull()
-                                ?: 0.0
-                        }
+            if (match("(")) {
+                val args = mutableListOf<Value>()
+                skipWs()
+                if (pos < input.length && input[pos] != ')') {
+                    while (true) {
+                        args.add(parseSafeArg())
+                        skipWs()
+                        if (match(",")) continue
+                        break
                     }
-                    Value.Num(total)
                 }
-                "COUNTIF" -> {
-                    val range = (args.getOrNull(0) as? Value.Range)?.values ?: listOfNotNull(args.getOrNull(0))
-                    val criteria = args.getOrNull(1)?.asString().orEmpty()
-                    Value.Num(range.count { matchesCriteria(it, criteria) }.toDouble())
+                if (!match(")")) throw FormulaException("#ERR!")
+                return FormulaFunctions.call(ident.uppercase(), args, currentCell)
+            }
+
+            if (match(":")) {
+                skipWs()
+                val endStart = pos
+                while (pos < input.length && (input[pos].isLetterOrDigit() || input[pos] == '$')) pos++
+                val endToken = input.substring(endStart, pos)
+                return resolveRangePair(currentSheetIndex, ident, endToken)
+            }
+
+            return when (ident.uppercase()) {
+                "TRUE" -> Value.Bool(true)
+                "FALSE" -> Value.Bool(false)
+                else -> {
+                    val ref = parseA1(ident) ?: throw FormulaException("#NAME?")
+                    evaluateCell(currentSheetIndex, ref.row, ref.col, sheets, visited)
                 }
-                "CONCAT", "CONCATENATE" -> Value.Str(flattenAll(args).joinToString("") { it.asString() })
-                "LEN" -> Value.Num(args.firstOrNull()?.asString()?.length?.toDouble() ?: 0.0)
-                "UPPER" -> Value.Str(args.firstOrNull()?.asString()?.uppercase().orEmpty())
-                "LOWER" -> Value.Str(args.firstOrNull()?.asString()?.lowercase().orEmpty())
-                "TRIM" -> Value.Str(args.firstOrNull()?.asString()?.trim()?.replace(Regex("\\s+"), " ").orEmpty())
-                "LEFT" -> {
-                    val s = args.getOrNull(0)?.asString().orEmpty()
-                    val n = (args.getOrNull(1)?.asDouble()?.toInt() ?: 1).coerceIn(0, s.length)
-                    Value.Str(s.take(n))
-                }
-                "RIGHT" -> {
-                    val s = args.getOrNull(0)?.asString().orEmpty()
-                    val n = (args.getOrNull(1)?.asDouble()?.toInt() ?: 1).coerceIn(0, s.length)
-                    Value.Str(s.takeLast(n))
-                }
-                "PI" -> Value.Num(Math.PI)
-                "TODAY" -> Value.Str(java.time.LocalDate.now().toString())
-                else -> throw FormulaException("#NAME?")
             }
         }
 
-        private fun matchesCriteria(value: Value, criteria: String): Boolean {
-            val c = criteria.trim()
-            val ops = listOf(">=", "<=", "<>", "!=", ">", "<", "=")
-            val op = ops.firstOrNull { c.startsWith(it) }
-            if (op != null) {
-                val targetStr = c.removePrefix(op).trim()
-                val targetNum = targetStr.toDoubleOrNull()
-                val valNum = (value as? Value.Num)?.d ?: value.asString().toDoubleOrNull()
-                if (targetNum != null && valNum != null) {
-                    return when (op) {
-                        ">=" -> valNum >= targetNum
-                        "<=" -> valNum <= targetNum
-                        "<>", "!=" -> valNum != targetNum
-                        ">" -> valNum > targetNum
-                        "<" -> valNum < targetNum
-                        "=" -> valNum == targetNum
-                        else -> false
+        private fun parseSafeArg(): Value = try {
+            parseComparison()
+        } catch (e: FormulaException) {
+            if (e.code == "#CIRC!") throw e
+            Value.Err(e.code)
+        }
+
+        private fun parseRefAfterSheet(sheetIdx: Int): Value {
+            skipWs()
+            val start = pos
+            while (pos < input.length && (input[pos].isLetterOrDigit() || input[pos] == '$')) pos++
+            val first = input.substring(start, pos)
+            if (match(":")) {
+                skipWs()
+                val endStart = pos
+                while (pos < input.length && (input[pos].isLetterOrDigit() || input[pos] == '$')) pos++
+                val second = input.substring(endStart, pos)
+                return resolveRangePair(sheetIdx, first, second)
+            }
+            val ref = parseA1(first) ?: throw FormulaException("#REF!")
+            return evaluateCell(sheetIdx, ref.row, ref.col, sheets, visited)
+        }
+
+        private fun resolveRangePair(sheetIdx: Int, first: String, second: String): Value {
+            val colA = parseColLetters(first)
+            val colB = parseColLetters(second)
+            if (colA != null && colB != null) {
+                return buildColRange(sheetIdx, minOf(colA, colB), maxOf(colA, colB))
+            }
+            val rowA = first.removePrefix("$").toIntOrNull()
+            val rowB = second.removePrefix("$").toIntOrNull()
+            if (rowA != null && rowB != null && rowA > 0 && rowB > 0) {
+                return buildRowRange(sheetIdx, minOf(rowA, rowB) - 1, maxOf(rowA, rowB) - 1)
+            }
+            val a = parseA1(first) ?: throw FormulaException("#REF!")
+            val b = parseA1(second) ?: throw FormulaException("#REF!")
+            val r0 = minOf(a.row, b.row)
+            val r1 = maxOf(a.row, b.row)
+            val c0 = minOf(a.col, b.col)
+            val c1 = maxOf(a.col, b.col)
+            val values = buildList((r1 - r0 + 1) * (c1 - c0 + 1)) {
+                for (r in r0..r1) {
+                    for (c in c0..c1) {
+                        add(evaluateCell(sheetIdx, r, c, sheets, visited))
                     }
                 }
-                return when (op) {
-                    "=" -> value.asString().equals(targetStr, ignoreCase = true)
-                    "<>", "!=" -> !value.asString().equals(targetStr, ignoreCase = true)
-                    else -> false
+            }
+            return Value.Range(values, rowCount = r1 - r0 + 1, colCount = c1 - c0 + 1)
+        }
+
+        private fun buildColRange(sheetIdx: Int, c0: Int, c1: Int): Value.Range {
+            val rows = sheets.getOrNull(sheetIdx)?.rows.orEmpty()
+            val rCount = rows.size.coerceAtLeast(1)
+            val values = buildList(rCount * (c1 - c0 + 1)) {
+                for (r in 0 until rCount) {
+                    for (c in c0..c1) {
+                        add(evaluateCell(sheetIdx, r, c, sheets, visited))
+                    }
                 }
             }
-            return value.asString().equals(c, ignoreCase = true)
+            return Value.Range(values, rowCount = rCount, colCount = c1 - c0 + 1)
         }
 
-        private fun compareValues(a: Value, b: Value): Int {
-            val an = (a as? Value.Num)?.d ?: a.asString().toDoubleOrNull()
-            val bn = (b as? Value.Num)?.d ?: b.asString().toDoubleOrNull()
-            return if (an != null && bn != null) an.compareTo(bn) else a.asString().compareTo(b.asString(), ignoreCase = true)
-        }
-
-        private fun parseCellRef(raw: String): Pair<Int, Int>? {
-            val clean = raw.replace("$", "").uppercase()
-            val split = clean.indexOfFirst { it.isDigit() }
-            if (split <= 0) return null
-            val colStr = clean.substring(0, split)
-            val rowNum = clean.substring(split).toIntOrNull() ?: return null
-            if (!colStr.all { it in 'A'..'Z' } || rowNum <= 0) return null
-            var col = 0
-            for (ch in colStr) col = col * 26 + (ch - 'A' + 1)
-            return (rowNum - 1) to (col - 1)
+        private fun buildRowRange(sheetIdx: Int, r0: Int, r1: Int): Value.Range {
+            val cCount = (sheets.getOrNull(sheetIdx)?.columnCount ?: 0).coerceAtLeast(1)
+            val values = buildList((r1 - r0 + 1) * cCount) {
+                for (r in r0..r1) {
+                    for (c in 0 until cCount) {
+                        add(evaluateCell(sheetIdx, r, c, sheets, visited))
+                    }
+                }
+            }
+            return Value.Range(values, rowCount = r1 - r0 + 1, colCount = cCount)
         }
 
         private fun skipWs() {

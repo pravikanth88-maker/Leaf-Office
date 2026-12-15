@@ -53,9 +53,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,17 +74,6 @@ import org.leafoffice.feature.workspace.LocalWorkspaceCommands
 import org.leafoffice.feature.workspace.WorkspaceUi
 import org.leafoffice.feature.workspace.ribbonFor
 import java.util.Locale
-
-private val quickFormulas = listOf(
-    "SUM" to "=SUM(A1:A10)",
-    "AVERAGE" to "=AVERAGE(A1:A10)",
-    "MIN / MAX" to "=MAX(A1:A10)",
-    "COUNTIF" to "=COUNTIF(A1:A10, \">0\")",
-    "SUMIF" to "=SUMIF(A1:A10, \">0\", B1:B10)",
-    "IF" to "=IF(A1>0, \"Yes\", \"No\")",
-    "ROUND" to "=ROUND(A1, 2)",
-    "CONCAT" to "=CONCAT(A1, \" \", B1)",
-)
 
 @Composable
 internal fun SheetViewer(
@@ -186,8 +177,15 @@ internal fun SheetViewer(
                         }
                     }
 
-                    // Formula bar: cell reference, function templates, the entry field, apply.
+                    // Formula bar: cell reference, function browser, the entry field, apply.
                     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        var tfv by remember(session.active, session.selectedSheet) {
+                            mutableStateOf(TextFieldValue(session.formulaText, TextRange(session.formulaText.length)))
+                        }
+                        if (tfv.text != session.formulaText) {
+                            tfv = TextFieldValue(session.formulaText, TextRange(session.formulaText.length))
+                        }
+                        Column(Modifier.fillMaxWidth()) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -211,21 +209,22 @@ internal fun SheetViewer(
                                 IconButton(onClick = { fxMenuOpen = true }) {
                                     Icon(Icons.Rounded.Functions, contentDescription = "Insert function", tint = MaterialTheme.colorScheme.primary)
                                 }
-                                DropdownMenu(expanded = fxMenuOpen, onDismissRequest = { fxMenuOpen = false }) {
-                                    quickFormulas.forEach { (label, template) ->
-                                        DropdownMenuItem(
-                                            text = { Text("$label  ($template)") },
-                                            onClick = {
-                                                fxMenuOpen = false
-                                                session.formulaText = template
-                                            },
-                                        )
-                                    }
-                                }
+                            }
+                            if (fxMenuOpen) {
+                                FunctionBrowserDialog(
+                                    onSelect = { fn ->
+                                        fxMenuOpen = false
+                                        session.formulaText = "=${fn.name}("
+                                    },
+                                    onDismiss = { fxMenuOpen = false },
+                                )
                             }
                             BasicTextField(
-                                value = session.formulaText,
-                                onValueChange = { session.formulaText = it },
+                                value = tfv,
+                                onValueChange = {
+                                    tfv = it
+                                    session.formulaText = it.text
+                                },
                                 singleLine = true,
                                 textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp),
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -240,7 +239,7 @@ internal fun SheetViewer(
                                             .border(1.dp, gridLine, RoundedCornerShape(8.dp))
                                             .padding(horizontal = 10.dp, vertical = 8.dp),
                                     ) {
-                                        if (session.formulaText.isEmpty()) {
+                                        if (tfv.text.isEmpty()) {
                                             Text(
                                                 "Value or =SUM(A1:A5)",
                                                 style = MaterialTheme.typography.bodySmall,
@@ -255,6 +254,31 @@ internal fun SheetViewer(
                             IconButton(onClick = session::commitFormula) {
                                 Icon(Icons.Rounded.Check, contentDescription = "Apply to cell", tint = MaterialTheme.colorScheme.primary)
                             }
+                        }
+                        val prefix = remember(tfv.text, tfv.selection) {
+                            activeFunctionPrefix(tfv.text, tfv.selection.start)
+                        }
+                        val sigCall = remember(tfv.text, tfv.selection) {
+                            activeSignatureCall(tfv.text, tfv.selection.start)
+                        }
+                        if (prefix != null) {
+                            val matches = remember(prefix) { matchFunctions(prefix, limit = 6) }
+                            FormulaAutocompletePopup(
+                                matches = matches,
+                                onSelect = { fn ->
+                                    val (nextText, nextCursor) = insertFunctionCompletion(tfv.text, tfv.selection.start, fn.name)
+                                    tfv = TextFieldValue(nextText, TextRange(nextCursor))
+                                    session.formulaText = nextText
+                                },
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                        } else if (sigCall != null) {
+                            FormulaSignatureHintChip(
+                                fn = sigCall.first,
+                                activeArgIndex = sigCall.second,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                        }
                         }
                     }
                     HorizontalDivider(color = gridLine)

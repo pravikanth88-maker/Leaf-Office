@@ -259,6 +259,29 @@ internal fun SheetPhoneFormulaBar(
             .imePadding(),
     ) {
         Column(Modifier.fillMaxWidth()) {
+            val prefix = remember(tfv.text, tfv.selection) {
+                activeFunctionPrefix(tfv.text, tfv.selection.start)
+            }
+            val sigCall = remember(tfv.text, tfv.selection) {
+                activeSignatureCall(tfv.text, tfv.selection.start)
+            }
+            if ((focused || session.editingInPlace) && prefix != null) {
+                val matches = remember(prefix) { matchFunctions(prefix, limit = 6) }
+                FormulaAutocompletePopup(
+                    matches = matches,
+                    onSelect = { fn ->
+                        val (nextText, nextCursor) = insertFunctionCompletion(tfv.text, tfv.selection.start, fn.name)
+                        tfv = TextFieldValue(nextText, TextRange(nextCursor))
+                        session.formulaText = nextText
+                    },
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            } else if ((focused || session.editingInPlace) && sigCall != null) {
+                FormulaSignatureHintChip(
+                    fn = sigCall.first,
+                    activeArgIndex = sigCall.second,
+                )
+            }
             AnimatedVisibility(visible = focused || session.editingInPlace) {
                 Row(
                     Modifier
