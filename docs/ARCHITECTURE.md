@@ -1,5 +1,7 @@
 # Leaf Office architecture
 
+> **Next version:** For the `v2.0` privacy-first local AI (Rust Document IR and search, on-device model catalog, cited Q&A, Word/Excel edit proposals, voice editing) blueprint, see [ARCHITECTURE-v2.0.md](ARCHITECTURE-v2.0.md).
+
 ## Goals
 
 - Read and edit PDF, Word (.docx) and Excel (.xlsx/.csv) files on Android phones and tablets.
