@@ -26,8 +26,28 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontWeight
+import org.leafoffice.core.ai.DeviceCapability
+import org.leafoffice.core.ai.ModelCatalog
+import org.leafoffice.core.ai.ModelManager
+import org.leafoffice.core.ai.ModelSpec
+import org.leafoffice.core.engine.AiCache
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -197,6 +217,10 @@ internal fun SettingsContent(
                 DefaultAppHelpSection()
             }
 
+            Section("AI & Privacy") {
+                AiAndPrivacySection()
+            }
+
             Section("About") {
                 val version = remember(context) {
                     runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""
@@ -215,6 +239,125 @@ internal fun SettingsContent(
             Spacer(Modifier.height(96.dp))
         }
     }
+}
+
+@Composable
+private fun AiAndPrivacySection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val manager = remember(context) { ModelManager(context) }
+    val caps = remember(context) { DeviceCapability.inspect(context) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var pendingImport by remember { mutableStateOf<ModelSpec?>(null) }
+    var progress by remember { mutableFloatStateOf(-1f) }
+    var notice by remember { mutableStateOf<String?>(null) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        val spec = pendingImport ?: return@rememberLauncherForActivityResult
+        pendingImport = null
+        if (uri == null) return@rememberLauncherForActivityResult
+        progress = 0f
+        notice = "Importing ${spec.name}…"
+        scope.launch {
+            val result = manager.importModel(spec, uri) { progress = it }
+            progress = -1f
+            notice = if (result.isSuccess) "${spec.name} imported and set as active."
+            else result.exceptionOrNull()?.message ?: "Import failed."
+            refresh++
+        }
+    }
+
+    val active = remember(refresh) { manager.activeModel() }
+    val usedMb = remember(refresh) { manager.usedStorageMb() }
+
+    Text(
+        "Everything runs 100% locally on this device. No internet permission, and your documents never leave your phone.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+        "%.1f GB RAM · ${caps.tier.label} · $usedMb MB models".format(caps.totalRamGb),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+    )
+    if (progress >= 0f) {
+        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+    }
+    notice?.let {
+        Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+    }
+
+    ModelCatalog.models.forEach { spec ->
+        val installed = remember(refresh, spec.id) { manager.isInstalled(spec) }
+        val isActive = active?.id == spec.id
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(LeafSpacing.m), verticalArrangement = Arrangement.spacedBy(LeafSpacing.xs)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(spec.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(LeafSpacing.s))
+                    Text(
+                        "~${spec.sizeMb} MB · ${spec.minRamGb} GB+",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (isActive) {
+                        Icon(
+                            Icons.Rounded.CheckCircle,
+                            contentDescription = "Active",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Text(spec.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(LeafSpacing.s)) {
+                    if (installed) {
+                        if (!isActive) {
+                            Button(onClick = {
+                                manager.setActiveModel(spec)
+                                refresh++
+                            }) { Text("Use") }
+                        }
+                        OutlinedButton(onClick = {
+                            manager.deleteModel(spec)
+                            refresh++
+                        }) {
+                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Delete")
+                        }
+                    } else {
+                        OutlinedButton(onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(spec.downloadPageUrl))
+                            runCatching { context.startActivity(intent) }
+                        }) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Get file")
+                        }
+                        Button(onClick = {
+                            pendingImport = spec
+                            picker.launch(arrayOf("*/*"))
+                        }) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Import")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    OutlinedButton(onClick = {
+        runCatching { AiCache(context).use { it.clearAll() } }
+        notice = "Cleared all AI indexes and chat history."
+    }) { Text("Clear AI cache & chat history") }
 }
 
 /** A small mock document that plays the chosen close and minimize effects on demand. */
