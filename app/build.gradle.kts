@@ -47,6 +47,21 @@ android {
         }
     }
 
+    // Where the build is distributed. "play" may use Google Play libraries (AI pack delivery);
+    // "foss" (F-Droid, GitHub Releases) must not. Neither may request the INTERNET permission:
+    // the verify<Variant>NoInternetPermission tasks below fail the build if one does.
+    flavorDimensions += "store"
+    productFlavors {
+        create("play") {
+            dimension = "store"
+            buildConfigField("boolean", "IN_APP_MODEL_DOWNLOAD", "true")
+        }
+        create("foss") {
+            dimension = "store"
+            buildConfigField("boolean", "IN_APP_MODEL_DOWNLOAD", "false")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -54,6 +69,17 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val verify = tasks.register<VerifyNoInternetPermissionTask>("verify${name}NoInternetPermission") {
+            mergedManifest.set(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.MERGED_MANIFEST))
+        }
+        tasks.named("check") { dependsOn(verify) }
     }
 }
 
