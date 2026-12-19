@@ -33,6 +33,12 @@ internal data class PdfNote(
     val text: String,
 )
 
+internal data class PdfKeywordHit(
+    val page: Int,
+    val label: String,
+    val snippet: String,
+)
+
 /** Jumps further than this many screens cut rather than scroll past every page in between. */
 private const val MAX_ANIMATED_SCREENS = 3
 
@@ -56,6 +62,8 @@ internal class PdfViewerState {
     var extractTablesOpen by mutableStateOf(false)
     var extractPicturesOpen by mutableStateOf(false)
     var searchOpen by mutableStateOf(false)
+    var aiOpen by mutableStateOf(false)
+    var modelCatalogOpen by mutableStateOf(false)
     var activeTool by mutableStateOf(PdfTool.None)
     val strokes = mutableStateListOf<PdfStroke>()
     val notes = mutableStateListOf<PdfNote>()
@@ -95,11 +103,15 @@ internal class PdfViewerState {
 
     fun toggleTool(tool: PdfTool) {
         activeTool = if (activeTool == tool) PdfTool.None else tool
-        if (activeTool != PdfTool.None) searchOpen = false
+        if (activeTool != PdfTool.None) {
+            searchOpen = false
+            aiOpen = false
+        }
     }
     var pendingNote by mutableStateOf<Pair<Int, Offset>?>(null)
     var query by mutableStateOf("")
     val matches = mutableStateListOf<PdfMatch>()
+    val keywordHits = mutableStateListOf<PdfKeywordHit>()
     var currentMatch by mutableIntStateOf(-1)
     var searching by mutableStateOf(false)
 
@@ -158,6 +170,13 @@ internal class PdfViewerState {
         scrollTo(l, y - viewport.height / 3f)
     }
 
+    /** Jumps to the page of a Rust keyword search hit (used on Android 14 and older). */
+    suspend fun goToKeywordHit(index: Int) {
+        val hit = keywordHits.getOrNull(index) ?: return
+        currentMatch = index
+        goToPage(hit.page)
+    }
+
     /** Smooth for nearby targets; for far ones, cut most of the way and glide the rest. */
     private suspend fun scrollTo(l: PdfLayout, target: Float) {
         val top = target.coerceIn(0f, max(0f, l.totalHeight - viewport.height))
@@ -185,6 +204,7 @@ internal class PdfViewerState {
         searchOpen = false
         query = ""
         matches.clear()
+        keywordHits.clear()
         currentMatch = -1
         searchedQuery = null
     }

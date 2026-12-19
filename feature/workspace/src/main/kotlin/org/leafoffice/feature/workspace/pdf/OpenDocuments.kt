@@ -1,7 +1,9 @@
 package org.leafoffice.feature.workspace.pdf
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import android.util.LruCache
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -12,15 +14,21 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.leafoffice.core.engine.AiCache
+import org.leafoffice.core.engine.DocumentIntel
 import org.leafoffice.core.pdf.PdfDocument
 import org.leafoffice.core.pdf.PdfEngine
 import org.leafoffice.core.pdf.PdfMatch
 import org.leafoffice.core.pdf.PdfOpenException
 import org.leafoffice.core.pdf.PlatformPdfEngine
 import org.leafoffice.feature.workspace.DocWindow
+import java.io.File
 
 /**
  * Owns the engine handles of open documents, one per tab. They live here rather than in the
@@ -29,6 +37,7 @@ import org.leafoffice.feature.workspace.DocWindow
 internal class OpenDocuments(app: Application) : AndroidViewModel(app) {
 
     private val engine: PdfEngine = PlatformPdfEngine(app)
+    private val aiCache by lazy { AiCache(getApplication()) }
     private val sessions = HashMap<Long, PdfSession>()
 
     /** Rendered pages of every open PDF, sharing one memory budget (a fifth of the heap). */
@@ -37,7 +46,7 @@ internal class OpenDocuments(app: Application) : AndroidViewModel(app) {
     }
 
     fun pdf(window: DocWindow): PdfSession =
-        sessions.getOrPut(window.id) { PdfSession(window.id, window.doc.uri, engine, pages, viewModelScope) }
+        sessions.getOrPut(window.id) { PdfSession(getApplication(), window.id, window.doc.uri, engine, aiCache, pages, viewModelScope) }
 
     /** Closes the documents whose tabs are gone. */
     fun retain(ids: Set<Long>) {
@@ -48,14 +57,17 @@ internal class OpenDocuments(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         sessions.values.forEach { it.close() }
         sessions.clear()
+        runCatching { aiCache.close() }
     }
 }
 
 @Stable
 internal class PdfSession(
+    private val context: Context,
     private val id: Long,
-    uri: String,
+    private val uri: String,
     engine: PdfEngine,
+    private val aiCache: AiCache,
     private val pages: LruCache<String, Bitmap>,
     scope: CoroutineScope,
 ) {
@@ -70,6 +82,9 @@ internal class PdfSession(
 
     @Volatile
     private var closed = false
+    private val intelLock = Mutex()
+    private var intel: DocumentIntel? = null
+    private var tempCopy: File? = null
 
     init {
         scope.launch {
@@ -125,9 +140,59 @@ internal class PdfSession(
         }
     }
 
+    val cache: AiCache get() = aiCache
+    val documentId: String get() = DocumentIntel.documentId(uri)
+
+    suspend fun ensureIntel(): DocumentIntel? = ensureIntelInternal()
+
+    /** Keyword search via the Rust BM25 index (works on every Android version, no AI needed). */
+    suspend fun keywordSearch(query: String): List<PdfKeywordHit> {
+        val idx = ensureIntel() ?: return emptyList()
+        return try {
+            idx.search(query, limit = 50).results.map { r ->
+                PdfKeywordHit(page = r.unitIndex.toInt(), label = r.unitLabel, snippet = r.snippet)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private suspend fun ensureIntelInternal(): DocumentIntel? = intelLock.withLock {
+        if (closed) return@withLock null
+        intel?.let { return@withLock it }
+        try {
+            val docId = DocumentIntel.documentId(uri)
+            val copy = withContext(Dispatchers.IO) {
+                val dir = File(context.cacheDir, "pdf-search").apply { mkdirs() }
+                val target = File(dir, "$docId.pdf")
+                val input = context.contentResolver.openInputStream(Uri.parse(uri)) ?: return@withContext null
+                input.use { i -> target.outputStream().use { o -> i.copyTo(o, 256 * 1024) } }
+                target
+            } ?: return@withLock null
+            tempCopy = copy
+            val opened = DocumentIntel.openPdf(copy.absolutePath, docId, aiCache)
+            if (closed) {
+                opened.close()
+                return@withLock null
+            }
+            intel = opened
+            opened
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun close() {
         closed = true
         (load as? Load.Ready)?.doc?.close()
+        intel?.close()
+        intel = null
+        tempCopy?.delete()
+        tempCopy = null
         val prefix = "$id:"
         pages.snapshot().keys.filter { it.startsWith(prefix) }.forEach { pages.remove(it) }
     }

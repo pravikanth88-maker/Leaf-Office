@@ -10,8 +10,8 @@ mod pdf_ir;
 
 pub use detect::{DetectedFormat, DocumentKind, detect_format};
 pub use intel::{
-    BudgetDto, ChunkDto, ChunkEmbeddingDto, DocumentIndex, IndexStatsDto, IntelError, PackedContextDto, PackedSourceDto,
-    SearchPageDto, SearchResultDto, document_id_for, intel_clear_all, intel_delete_document,
+    BudgetDto, CacheSnapshotDto, ChunkDto, ChunkEmbeddingDto, DocumentIndex, IndexStatsDto, IntelError,
+    PackedContextDto, PackedSourceDto, SearchPageDto, SearchResultDto, document_id_for, fingerprint_file,
 };
 pub use pdf::{ImageFormat, PageImages, PageText, PdfDoc, PdfError, PdfImage, TextRun};
 pub use pdf_ir::pdf_to_ir;

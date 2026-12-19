@@ -36,9 +36,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -178,6 +180,20 @@ private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: Worksp
             onDismiss = { viewer.extractPicturesOpen = false },
         )
     }
+    if (viewer.aiOpen) {
+        PdfAiSheet(
+            session = session,
+            viewer = viewer,
+            onDismiss = { viewer.aiOpen = false },
+            onOpenModels = {
+                viewer.aiOpen = false
+                viewer.modelCatalogOpen = true
+            },
+        )
+    }
+    if (viewer.modelCatalogOpen) {
+        ModelCatalogSheet(onDismiss = { viewer.modelCatalogOpen = false })
+    }
     // Back closes an open panel before it minimizes the window.
     BackHandler(enabled = viewer.searchOpen || viewer.thumbnailsOpen || viewer.activeTool != PdfTool.None) {
         when {
@@ -237,6 +253,16 @@ private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: Worksp
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             SearchBar(viewer, session.canSearch)
+        }
+        AnimatedVisibility(
+            !viewer.searchOpen && viewer.activeTool == PdfTool.None,
+            enter = fadeIn(LeafMotion.standard()) + scaleIn(LeafMotion.emphasized(), initialScale = 0.9f),
+            exit = fadeOut(LeafMotion.quick()) + scaleOut(LeafMotion.standard(), targetScale = 0.9f),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(LeafSpacing.l),
+        ) {
+            SmallFloatingActionButton(onClick = { viewer.aiOpen = true }) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = "Ask local AI")
+            }
         }
         AnimatedVisibility(
             (viewer.activeTool != PdfTool.None || viewer.hasMarkup || viewer.exporting) && !viewer.searchOpen,

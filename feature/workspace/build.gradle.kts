@@ -26,6 +26,7 @@ dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":core:pdf"))
     implementation(project(":core:engine"))
+    implementation(project(":core:ai"))
     implementation(project(":core:data"))
 
     implementation(libs.androidx.core.ktx)

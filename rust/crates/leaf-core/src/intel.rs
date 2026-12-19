@@ -1,12 +1,13 @@
 //! Document intelligence exposed to Kotlin: an indexed document that can be searched and asked
-//! for model-sized context with numbered sources. Backed by `leaf-ir`, `leaf-intel` and
-//! `leaf-storage`; this file only converts to and from plain UniFFI records.
+//! for model-sized context with numbered sources. Backed by `leaf-ir` and `leaf-intel`; caching
+//! lives on the Android side (built-in SQLite) so the native library stays small.
 
+use std::io::{Read, Seek, SeekFrom};
 use std::sync::{Arc, Mutex};
 
-use leaf_intel::{ContextBudget, DocIndex, PackedContext};
+use leaf_intel::{Bm25Index, Chunk, ContextBudget, DocIndex, PackedContext};
 use leaf_ir::DocumentIr;
-use leaf_storage::{Store, fingerprint_file, sha256_hex};
+use sha2::{Digest, Sha256};
 
 use crate::pdf::{PdfDoc, PdfError};
 use crate::pdf_ir::pdf_to_ir;
@@ -36,10 +37,16 @@ impl std::fmt::Display for IntelError {
 
 impl std::error::Error for IntelError {}
 
-impl From<leaf_storage::StorageError> for IntelError {
-    fn from(e: leaf_storage::StorageError) -> Self {
-        IntelError::Storage { detail: e.to_string() }
-    }
+/// Serialised cache snapshot stored by Android's built-in SQLite (`AiCache.kt`).
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct CacheSnapshotDto {
+    pub doc_id: String,
+    pub kind: String,
+    pub revision: u64,
+    pub metadata_json: String,
+    pub ir_json: String,
+    pub chunks_json: String,
+    pub bm25_bytes: Vec<u8>,
 }
 
 #[derive(uniffi::Record, Debug, Clone)]
@@ -153,109 +160,74 @@ fn packed_dto(p: PackedContext, index: &DocIndex) -> PackedContextDto {
     }
 }
 
-fn now_secs() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
-}
-
 fn kind_name(ir: &DocumentIr) -> String {
     format!("{:?}", ir.kind)
 }
 
 /// An indexed document. Thread-safe; every call is quick except construction, which parses and
-/// indexes (or loads the cached index) — call it off the main thread.
+/// indexes — call it off the main thread.
 #[derive(uniffi::Object)]
 pub struct DocumentIndex {
     index: Mutex<DocIndex>,
-    store: Mutex<Option<Store>>,
-    fingerprint: Option<String>,
     from_cache: bool,
-}
-
-impl DocumentIndex {
-    fn open_store(storage_path: Option<String>) -> Option<Store> {
-        // A broken cache must never stop the document from being searchable.
-        storage_path.and_then(|p| Store::open(p).ok())
-    }
-
-    fn save(&self) {
-        let (Ok(index), Ok(mut store)) = (self.index.lock(), self.store.lock()) else { return };
-        let Some(store) = store.as_mut() else { return };
-        let fp = self.fingerprint.clone().unwrap_or_else(|| format!("rev{}", index.ir.revision));
-        let meta = serde_json::to_string(&index.ir.metadata).unwrap_or_else(|_| "{}".into());
-        let _ = store.save_index(
-            &index.ir.id,
-            &fp,
-            &kind_name(&index.ir),
-            index.ir.revision,
-            &meta,
-            &index.ir.to_json(),
-            &index.chunks,
-            &index.bm25,
-            now_secs(),
-        );
-    }
 }
 
 #[uniffi::export]
 impl DocumentIndex {
-    /// Indexes the PDF at [path] as document [doc_id]. With [storage_path] (the AI cache
-    /// database), a cached index for the same file content is reused, and a new one is saved.
+    /// Indexes the PDF at [path] as document [doc_id].
     #[uniffi::constructor]
-    pub fn open_pdf(path: String, doc_id: String, storage_path: Option<String>) -> Result<Arc<Self>, IntelError> {
-        let fingerprint = fingerprint_file(&path).map_err(|e| IntelError::Unreadable { detail: e.to_string() })?;
-        let store = Self::open_store(storage_path);
-        let cached = store
-            .as_ref()
-            .and_then(|s| s.load_index(&doc_id, &fingerprint).ok().flatten())
-            .and_then(|c| DocumentIr::from_json(&c.ir_json).ok().map(|ir| (ir, c)));
-        if let Some((ir, cached)) = cached {
-            // Same file content as last time: no parsing, chunking or indexing needed.
-            let index = DocIndex::from_parts(ir, cached.chunks, cached.bm25);
-            return Ok(Arc::new(DocumentIndex {
-                index: Mutex::new(index),
-                store: Mutex::new(store),
-                fingerprint: Some(fingerprint),
-                from_cache: true,
-            }));
-        }
+    pub fn open_pdf(path: String, doc_id: String) -> Result<Arc<Self>, IntelError> {
         let pdf = PdfDoc::open(path).map_err(pdf_error)?;
         let index = DocIndex::build(pdf_to_ir(&pdf, &doc_id));
-        let me = DocumentIndex {
-            index: Mutex::new(index),
-            store: Mutex::new(store),
-            fingerprint: Some(fingerprint),
-            from_cache: false,
-        };
-        me.save();
-        Ok(Arc::new(me))
+        Ok(Arc::new(DocumentIndex { index: Mutex::new(index), from_cache: false }))
+    }
+
+    /// Re-creates an index from a snapshot saved in Android's SQLite cache.
+    #[uniffi::constructor]
+    pub fn from_cache(snapshot: CacheSnapshotDto) -> Result<Arc<Self>, IntelError> {
+        let ir = DocumentIr::from_json(&snapshot.ir_json)
+            .map_err(|e| IntelError::InvalidDocument { detail: e.to_string() })?;
+        let chunks: Vec<Chunk> = serde_json::from_str(&snapshot.chunks_json)
+            .map_err(|e| IntelError::Storage { detail: e.to_string() })?;
+        let bm25 = Bm25Index::from_bytes(&snapshot.bm25_bytes)
+            .ok_or_else(|| IntelError::Storage { detail: "corrupt BM25 cache".into() })?;
+        if bm25.len() != chunks.len() {
+            return Err(IntelError::Storage { detail: "cached BM25 does not match chunks".into() });
+        }
+        let index = DocIndex::from_parts(ir, chunks, bm25);
+        Ok(Arc::new(DocumentIndex { index: Mutex::new(index), from_cache: true }))
     }
 
     /// Indexes a document whose IR was built in Kotlin (Word, spreadsheet, EPUB, text).
     #[uniffi::constructor]
-    pub fn from_ir_json(ir_json: String, storage_path: Option<String>) -> Result<Arc<Self>, IntelError> {
+    pub fn from_ir_json(ir_json: String) -> Result<Arc<Self>, IntelError> {
         let ir = DocumentIr::from_json(&ir_json).map_err(|e| IntelError::InvalidDocument { detail: e.to_string() })?;
-        let me = DocumentIndex {
-            index: Mutex::new(DocIndex::build(ir)),
-            store: Mutex::new(Self::open_store(storage_path)),
-            fingerprint: None,
-            from_cache: false,
-        };
-        me.save();
-        Ok(Arc::new(me))
+        Ok(Arc::new(DocumentIndex { index: Mutex::new(DocIndex::build(ir)), from_cache: false }))
     }
 
     /// Replaces the document after an edit (a newer revision) and re-indexes it.
     pub fn update_ir_json(&self, ir_json: String) -> Result<(), IntelError> {
         let ir = DocumentIr::from_json(&ir_json).map_err(|e| IntelError::InvalidDocument { detail: e.to_string() })?;
-        {
-            let mut index = self.index.lock().unwrap();
-            if ir.revision < index.ir.revision {
-                return Ok(());
-            }
-            *index = DocIndex::build(ir);
+        let mut index = self.index.lock().unwrap();
+        if ir.revision < index.ir.revision {
+            return Ok(());
         }
-        self.save();
+        *index = DocIndex::build(ir);
         Ok(())
+    }
+
+    /// Exports the current index for storage in Android's SQLite cache.
+    pub fn export_cache(&self) -> CacheSnapshotDto {
+        let index = self.index.lock().unwrap();
+        CacheSnapshotDto {
+            doc_id: index.ir.id.clone(),
+            kind: kind_name(&index.ir),
+            revision: index.ir.revision,
+            metadata_json: serde_json::to_string(&index.ir.metadata).unwrap_or_else(|_| "{}".into()),
+            ir_json: index.ir.to_json(),
+            chunks_json: serde_json::to_string(&index.chunks).unwrap_or_else(|_| "[]".into()),
+            bm25_bytes: index.bm25.to_bytes(),
+        }
     }
 
     pub fn document_id(&self) -> String {
@@ -342,15 +314,11 @@ impl DocumentIndex {
         packed_dto(packed, &index)
     }
 
-    /// Loads cached embeddings from [model_id] (if any) so hybrid search can use them.
-    pub fn use_embedding_model(&self, model_id: String, dim: u32) -> u32 {
-        let cached = {
-            let store = self.store.lock().unwrap();
-            let doc_id = self.document_id();
-            store.as_ref().and_then(|s| s.load_embeddings(&doc_id, &model_id).ok()).unwrap_or_default()
-        };
+    /// Loads cached embeddings (supplied by Kotlin from Android's SQLite cache) for hybrid search.
+    pub fn load_embeddings(&self, model_id: String, dim: u32, entries: Vec<ChunkEmbeddingDto>) -> u32 {
+        let pairs: Vec<(String, Vec<f32>)> = entries.into_iter().map(|e| (e.chunk_id, e.vector)).collect();
         let mut index = self.index.lock().unwrap();
-        index.store_embeddings(&model_id, dim as usize, cached);
+        index.store_embeddings(&model_id, dim as usize, pairs);
         index.embedding_count() as u32
     }
 
@@ -371,15 +339,10 @@ impl DocumentIndex {
             .collect()
     }
 
-    /// Stores embeddings computed in Kotlin, in memory and in the cache.
-    pub fn store_embeddings(&self, model_id: String, dim: u32, entries: Vec<ChunkEmbeddingDto>) -> Result<(), IntelError> {
+    /// Stores embeddings computed in Kotlin in memory (caller persists them to SQLite).
+    pub fn store_embeddings(&self, model_id: String, dim: u32, entries: Vec<ChunkEmbeddingDto>) {
         let pairs: Vec<(String, Vec<f32>)> = entries.into_iter().map(|e| (e.chunk_id, e.vector)).collect();
-        let doc_id = self.document_id();
-        if let Some(store) = self.store.lock().unwrap().as_mut() {
-            store.save_embeddings(&doc_id, &model_id, &pairs)?;
-        }
         self.index.lock().unwrap().store_embeddings(&model_id, dim as usize, pairs);
-        Ok(())
     }
 }
 
@@ -396,18 +359,42 @@ pub fn document_id_for(uri: String) -> String {
     sha256_hex(&uri)
 }
 
-/// Deletes everything cached for one document.
+/// Content fingerprint of the file at [path]: SHA-256 of its size and first/last 64 KB.
 #[uniffi::export]
-pub fn intel_delete_document(storage_path: String, doc_id: String) -> Result<(), IntelError> {
-    Store::open(storage_path)?.delete_document_data(&doc_id)?;
-    Ok(())
+pub fn fingerprint_file(path: String) -> Result<String, IntelError> {
+    let mut f = std::fs::File::open(&path).map_err(|e| IntelError::Unreadable { detail: e.to_string() })?;
+    let size = f.metadata().map_err(|e| IntelError::Unreadable { detail: e.to_string() })?.len();
+    let mut h = Sha256::new();
+    h.update(size.to_le_bytes());
+    let mut buf = vec![0u8; 64 * 1024];
+    let n = read_up_to(&mut f, &mut buf).map_err(|e| IntelError::Unreadable { detail: e.to_string() })?;
+    h.update(&buf[..n]);
+    if size > 128 * 1024 {
+        f.seek(SeekFrom::End(-(64 * 1024))).map_err(|e| IntelError::Unreadable { detail: e.to_string() })?;
+        let n = read_up_to(&mut f, &mut buf).map_err(|e| IntelError::Unreadable { detail: e.to_string() })?;
+        h.update(&buf[..n]);
+    }
+    Ok(hex(&h.finalize()))
 }
 
-/// Deletes all AI indexes, embeddings and chat history.
-#[uniffi::export]
-pub fn intel_clear_all(storage_path: String) -> Result<(), IntelError> {
-    Store::open(storage_path)?.clear_all()?;
-    Ok(())
+fn sha256_hex(text: &str) -> String {
+    hex(&Sha256::digest(text.as_bytes()))
+}
+
+fn read_up_to(f: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        let r = f.read(&mut buf[n..])?;
+        if r == 0 {
+            break;
+        }
+        n += r;
+    }
+    Ok(n)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]
@@ -429,10 +416,9 @@ mod tests {
         let dir = temp_dir("pdf");
         let pdf_path = dir.join("a.pdf");
         std::fs::write(&pdf_path, crate::pdf::tests::sample_pdf()).unwrap();
-        let db = dir.join("ai.db").to_string_lossy().to_string();
         let path = pdf_path.to_string_lossy().to_string();
 
-        let first = DocumentIndex::open_pdf(path.clone(), "doc1".into(), Some(db.clone())).unwrap();
+        let first = DocumentIndex::open_pdf(path.clone(), "doc1".into()).unwrap();
         assert!(!first.stats().from_cache);
         let hits = first.search("folders".into(), 5, None);
         assert_eq!(hits.total, 1);
@@ -443,11 +429,12 @@ mod tests {
         assert!(ctx.sources[0].header.starts_with("[S1] Page 1"));
         assert!(first.block_json("p0-t00".into()).unwrap().contains("Folders"));
 
-        let second = DocumentIndex::open_pdf(path, "doc1".into(), Some(db.clone())).unwrap();
+        let snap = first.export_cache();
+        let second = DocumentIndex::from_cache(snap).unwrap();
         assert!(second.stats().from_cache);
         assert_eq!(second.search("folders".into(), 5, None).total, 1);
+        assert_eq!(fingerprint_file(path).unwrap().len(), 64);
 
-        intel_clear_all(db.clone()).unwrap();
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -456,7 +443,7 @@ mod tests {
         let ir = r#"{"id":"w1","kind":"Word","revision":1,"units":[{"type":"page","index":0,"label":"Page 1",
             "blocks":[{"type":"paragraph","provenance":{"node_id":"w-l0","unit_index":0,"unit_label":"Page 1",
             "line_hint":0,"reading_order":0,"confidence":1.0},"text":"The deposit is refundable."}]}]}"#;
-        let idx = DocumentIndex::from_ir_json(ir.into(), None).unwrap();
+        let idx = DocumentIndex::from_ir_json(ir.into()).unwrap();
         assert_eq!(idx.search("deposit".into(), 5, None).total, 1);
         let newer = ir.replace("\"revision\":1", "\"revision\":2").replace("deposit", "advance");
         idx.update_ir_json(newer).unwrap();
@@ -468,11 +455,10 @@ mod tests {
 
         let need = idx.chunks_needing_embeddings("m".into(), 10);
         assert_eq!(need.len(), 1);
-        idx.store_embeddings("m".into(), 2, vec![ChunkEmbeddingDto { chunk_id: need[0].chunk_id.clone(), vector: vec![1.0, 0.0] }])
-            .unwrap();
+        idx.store_embeddings("m".into(), 2, vec![ChunkEmbeddingDto { chunk_id: need[0].chunk_id.clone(), vector: vec![1.0, 0.0] }]);
         assert_eq!(idx.stats().embeddings, 1);
         assert!(idx.chunks_needing_embeddings("m".into(), 10).is_empty());
-        assert!(matches!(DocumentIndex::from_ir_json("{}".into(), None), Err(IntelError::InvalidDocument { .. })));
+        assert!(matches!(DocumentIndex::from_ir_json("{}".into()), Err(IntelError::InvalidDocument { .. })));
         assert_eq!(document_id_for("content://x".into()).len(), 64);
     }
 }

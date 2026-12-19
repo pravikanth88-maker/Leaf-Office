@@ -532,10 +532,10 @@ version = "0.1.0"
 dependencies = [
  "leaf-intel",
  "leaf-ir",
- "leaf-storage",
  "lopdf",
  "png",
  "serde_json",
+ "sha2",
  "uniffi",
 ]
 

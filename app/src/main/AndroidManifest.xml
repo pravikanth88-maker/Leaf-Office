@@ -34,6 +34,17 @@
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.Leaf">
 
+        <!-- Required on Android 12+ so LiteRT-LM can use GPU acceleration (OpenCL) when present. -->
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false" />
+        <uses-native-library
+            android:name="libOpenCL-car.so"
+            android:required="false" />
+        <uses-native-library
+            android:name="libOpenCL-pixel.so"
+            android:required="false" />
+
         <!--
             configChanges: Compose re-lays out on rotation, folding and resizing by itself, so the
             activity is not recreated. That keeps those transitions instant and state intact.

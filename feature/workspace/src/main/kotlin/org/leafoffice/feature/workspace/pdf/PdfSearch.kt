@@ -1,5 +1,6 @@
 package org.leafoffice.feature.workspace.pdf
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +30,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -39,16 +41,17 @@ import org.leafoffice.core.pdf.PdfDocument
 private const val SEARCH_DEBOUNCE_MS = 250L
 
 /**
- * Searches page by page in the background. Hits appear as they are found, and the first hit
- * at or after the page being read is brought into view straight away.
+ * Searches in the background. On Android 15+ uses the platform renderer for exact highlight boxes;
+ * on Android 14 and older uses the Rust keyword (BM25) index and jumps directly to matching pages.
  */
 @Composable
 internal fun SearchRunner(doc: PdfDocument, session: PdfSession, viewer: PdfViewerState) {
     val query = viewer.query.trim()
     LaunchedEffect(query, viewer.searchOpen) {
-        if (!viewer.searchOpen || !session.canSearch || query == viewer.searchedQuery) return@LaunchedEffect
+        if (!viewer.searchOpen || query == viewer.searchedQuery) return@LaunchedEffect
         delay(SEARCH_DEBOUNCE_MS)
         viewer.matches.clear()
+        viewer.keywordHits.clear()
         viewer.currentMatch = -1
         viewer.searchedQuery = null
         if (query.isEmpty()) return@LaunchedEffect
@@ -56,18 +59,27 @@ internal fun SearchRunner(doc: PdfDocument, session: PdfSession, viewer: PdfView
         viewer.searching = true
         try {
             val start = viewer.currentPage
-            var jumped = false
-            for (page in 0 until doc.pageCount) {
-                val found = session.search(page, query)
-                if (found.isEmpty()) continue
-                val first = viewer.matches.size
-                viewer.matches.addAll(found)
-                if (!jumped && page >= start) {
-                    jumped = true
-                    launch { viewer.goToMatch(first) }
+            if (session.canSearch) {
+                var jumped = false
+                for (page in 0 until doc.pageCount) {
+                    val found = session.search(page, query)
+                    if (found.isEmpty()) continue
+                    val first = viewer.matches.size
+                    viewer.matches.addAll(found)
+                    if (!jumped && page >= start) {
+                        jumped = true
+                        launch { viewer.goToMatch(first) }
+                    }
+                }
+                if (!jumped && viewer.matches.isNotEmpty()) launch { viewer.goToMatch(0) }
+            } else {
+                val hits = session.keywordSearch(query)
+                viewer.keywordHits.addAll(hits)
+                if (hits.isNotEmpty()) {
+                    val atOrAfter = hits.indexOfFirst { it.page >= start }.takeIf { it >= 0 } ?: 0
+                    launch { viewer.goToKeywordHit(atOrAfter) }
                 }
             }
-            if (!jumped && viewer.matches.isNotEmpty()) launch { viewer.goToMatch(0) }
             viewer.searchedQuery = query
         } finally {
             viewer.searching = false
@@ -78,11 +90,14 @@ internal fun SearchRunner(doc: PdfDocument, session: PdfSession, viewer: PdfView
 @Composable
 internal fun SearchBar(viewer: PdfViewerState, canSearch: Boolean) {
     val scope = rememberCoroutineScope()
-    val count = viewer.matches.size
+    val useNative = canSearch
+    val count = if (useNative) viewer.matches.size else viewer.keywordHits.size
     fun step(by: Int) {
         if (count == 0) return
         val next = ((viewer.currentMatch + by) % count + count) % count
-        scope.launch { viewer.goToMatch(next) }
+        scope.launch {
+            if (useNative) viewer.goToMatch(next) else viewer.goToKeywordHit(next)
+        }
     }
 
     Surface(
@@ -94,14 +109,14 @@ internal fun SearchBar(viewer: PdfViewerState, canSearch: Boolean) {
             .widthIn(max = 640.dp)
             .fillMaxWidth(),
     ) {
-        Row(
-            Modifier
-                .height(56.dp)
-                .padding(start = LeafSpacing.l, end = LeafSpacing.xxs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (canSearch) {
+        Column {
+            Row(
+                Modifier
+                    .height(56.dp)
+                    .padding(start = LeafSpacing.l, end = LeafSpacing.xxs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 val focus = remember { FocusRequester() }
                 LaunchedEffect(Unit) { focus.requestFocus() }
                 BasicTextField(
@@ -128,7 +143,7 @@ internal fun SearchBar(viewer: PdfViewerState, canSearch: Boolean) {
                     },
                 )
                 Text(
-                    searchStatus(viewer),
+                    searchStatus(viewer, count),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -138,24 +153,26 @@ internal fun SearchBar(viewer: PdfViewerState, canSearch: Boolean) {
                 IconButton(onClick = { step(1) }, enabled = count > 0) {
                     Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next match")
                 }
-            } else {
-                Text(
-                    "Search needs Android 15 for now. It comes to every version with Leaf's own PDF engine.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = LeafSpacing.m),
-                )
+                IconButton(onClick = viewer::closeSearch) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close search")
+                }
             }
-            IconButton(onClick = viewer::closeSearch) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close search")
+            if (!useNative && count > 0 && viewer.currentMatch in viewer.keywordHits.indices) {
+                val hit = viewer.keywordHits[viewer.currentMatch]
+                Text(
+                    "${hit.label}: ${hit.snippet}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = LeafSpacing.l, end = LeafSpacing.l, bottom = LeafSpacing.s),
+                )
             }
         }
     }
 }
 
-private fun searchStatus(viewer: PdfViewerState): String {
-    val count = viewer.matches.size
+private fun searchStatus(viewer: PdfViewerState, count: Int): String {
     val query = viewer.query.trim()
     return when {
         query.isEmpty() -> ""
