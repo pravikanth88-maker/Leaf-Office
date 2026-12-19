@@ -142,6 +142,14 @@ class DocumentIntel private constructor(
             intel
         }
 
+        /**
+         * Indexes a password-protected PDF strictly in RAM (`cache = null`): no decrypted text,
+         * chunks, embeddings, or chat messages are ever written to disk.
+         */
+        suspend fun openPdfWithPassword(path: String, documentId: String, password: String): DocumentIntel = onEngine {
+            DocumentIntel(DocumentIndex.openPdfWithPassword(path, documentId, password), cache = null, fingerprint = null)
+        }
+
         /** Indexes a document model built in Kotlin (Word, spreadsheet, EPUB, text). */
         suspend fun fromIrJson(irJson: String, cache: AiCache? = null): DocumentIntel = onEngine {
             val intel = DocumentIntel(DocumentIndex.fromIrJson(irJson), cache, null)

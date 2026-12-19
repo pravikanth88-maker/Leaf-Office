@@ -13,8 +13,8 @@ import java.io.Closeable
  * 3. Eventually: Leaf's own Rust engine in `rust/`.
  */
 interface PdfEngine {
-    /** Opens the document at a content [uri]. Throws [PdfOpenException] when it can't. */
-    suspend fun open(uri: String): PdfDocument
+    /** Opens the document at a content [uri], optionally with an in-memory [password]. */
+    suspend fun open(uri: String, password: String? = null): PdfDocument
 }
 
 /** An open PDF. Thread-safe; close it when the document's tab closes. */

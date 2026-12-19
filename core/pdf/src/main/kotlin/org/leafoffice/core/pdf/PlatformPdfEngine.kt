@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Rect
+import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -22,7 +23,8 @@ class PlatformPdfEngine(context: Context) : PdfEngine {
 
     private val resolver = context.applicationContext.contentResolver
 
-    override suspend fun open(uri: String): PdfDocument = withContext(Dispatchers.IO) {
+    @SuppressLint("NewApi")
+    override suspend fun open(uri: String, password: String?): PdfDocument = withContext(Dispatchers.IO) {
         val fd = try {
             resolver.openFileDescriptor(Uri.parse(uri), "r")
         } catch (e: FileNotFoundException) {
@@ -32,7 +34,12 @@ class PlatformPdfEngine(context: Context) : PdfEngine {
         } ?: throw PdfOpenException(PdfOpenException.Reason.NoAccess)
 
         val renderer = try {
-            PdfRenderer(fd)
+            if (!password.isNullOrEmpty() && platformTextAvailable()) {
+                val params = LoadParams.Builder().setPassword(password).build()
+                PdfRenderer(fd, params)
+            } else {
+                PdfRenderer(fd)
+            }
         } catch (e: SecurityException) {
             fd.close()
             throw PdfOpenException(PdfOpenException.Reason.Encrypted, e)

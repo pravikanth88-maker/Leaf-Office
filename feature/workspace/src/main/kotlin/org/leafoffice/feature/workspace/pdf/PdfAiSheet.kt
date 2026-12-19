@@ -115,12 +115,14 @@ internal fun PdfAiSheet(
     var statusText by remember { mutableStateOf<String?>(null) }
     val messages = remember { mutableStateListOf<AiChatItem>() }
 
-    LaunchedEffect(session.documentId) {
+    LaunchedEffect(session.documentId, session.isPasswordProtected) {
         activeModel = modelManager.activeModel()
         messages.clear()
-        val saved = runCatching { session.cache.messages(session.documentId) }.getOrDefault(emptyList())
-        for (m in saved) {
-            messages += AiChatItem(m.id, m.role, m.content, decodeCitations(m.citationsJson))
+        if (!session.isPasswordProtected) {
+            val saved = runCatching { session.cache.messages(session.documentId) }.getOrDefault(emptyList())
+            for (m in saved) {
+                messages += AiChatItem(m.id, m.role, m.content, decodeCitations(m.citationsJson))
+            }
         }
     }
 
@@ -139,8 +141,10 @@ internal fun PdfAiSheet(
 
         val userMsg = AiChatItem(UUID.randomUUID().toString(), "user", q)
         messages += userMsg
-        runCatching {
-            session.cache.addMessage(userMsg.id, session.documentId, "user", q, "[]", System.currentTimeMillis())
+        if (!session.isPasswordProtected) {
+            runCatching {
+                session.cache.addMessage(userMsg.id, session.documentId, "user", q, "[]", System.currentTimeMillis())
+            }
         }
 
         scope.launch {
@@ -204,15 +208,17 @@ internal fun PdfAiSheet(
                         }
                         is GenerationEvent.Done -> {
                             statusText = null
-                            runCatching {
-                                session.cache.addMessage(
-                                    assistantId,
-                                    session.documentId,
-                                    "assistant",
-                                    sb.toString(),
-                                    encodeCitations(citations),
-                                    System.currentTimeMillis(),
-                                )
+                            if (!session.isPasswordProtected) {
+                                runCatching {
+                                    session.cache.addMessage(
+                                        assistantId,
+                                        session.documentId,
+                                        "assistant",
+                                        sb.toString(),
+                                        encodeCitations(citations),
+                                        System.currentTimeMillis(),
+                                    )
+                                }
                             }
                         }
                         is GenerationEvent.Error -> {
@@ -241,7 +247,10 @@ internal fun PdfAiSheet(
                 Column(Modifier.weight(1f)) {
                     Text("Local AI Assistant", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        activeModel?.let { "${it.name} · 100% on-device" } ?: "No model installed",
+                        activeModel?.let {
+                            val privacy = if (session.isPasswordProtected) "RAM-only · not saved" else "100% on-device"
+                            "${it.name} · $privacy"
+                        } ?: "No model installed",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

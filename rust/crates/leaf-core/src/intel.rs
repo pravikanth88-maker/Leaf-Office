@@ -182,6 +182,14 @@ impl DocumentIndex {
         Ok(Arc::new(DocumentIndex { index: Mutex::new(index), from_cache: false }))
     }
 
+    /// Indexes a password-protected PDF in memory only (never written to the disk cache).
+    #[uniffi::constructor]
+    pub fn open_pdf_with_password(path: String, doc_id: String, password: String) -> Result<Arc<Self>, IntelError> {
+        let pdf = PdfDoc::open_with_password(path, password).map_err(pdf_error)?;
+        let index = DocIndex::build(pdf_to_ir(&pdf, &doc_id));
+        Ok(Arc::new(DocumentIndex { index: Mutex::new(index), from_cache: false }))
+    }
+
     /// Re-creates an index from a snapshot saved in Android's SQLite cache.
     #[uniffi::constructor]
     pub fn from_cache(snapshot: CacheSnapshotDto) -> Result<Arc<Self>, IntelError> {

@@ -102,8 +102,14 @@ impl PdfDoc {
     /// "no printing" restrictions) open normally.
     #[uniffi::constructor]
     pub fn open(path: String) -> Result<Arc<Self>, PdfError> {
+        Self::open_with_password(path, String::new())
+    }
+
+    /// Opens a password-protected PDF at [path] in memory without modifying the file.
+    #[uniffi::constructor]
+    pub fn open_with_password(path: String, password: String) -> Result<Arc<Self>, PdfError> {
         let bytes = std::fs::read(&path).map_err(damaged)?;
-        Self::from_bytes(&bytes).map(Arc::new)
+        Self::from_bytes_with_password(&bytes, &password).map(Arc::new)
     }
 
     pub fn page_count(&self) -> u32 {
@@ -135,11 +141,15 @@ impl PdfDoc {
 
 impl PdfDoc {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, PdfError> {
+        Self::from_bytes_with_password(bytes, "")
+    }
+
+    pub fn from_bytes_with_password(bytes: &[u8], password: &str) -> Result<Self, PdfError> {
         let mut doc = Document::load_mem(bytes).map_err(|e| match e {
             lopdf::Error::Decryption(_) | lopdf::Error::InvalidPassword => PdfError::Password,
             other => damaged(other),
         })?;
-        if doc.is_encrypted() && doc.decrypt("").is_err() {
+        if doc.is_encrypted() && doc.decrypt(password).is_err() {
             return Err(PdfError::Password);
         }
         let pages = doc.get_pages().into_values().collect();

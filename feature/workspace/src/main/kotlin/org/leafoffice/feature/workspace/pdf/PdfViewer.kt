@@ -135,7 +135,11 @@ internal fun PdfViewer(window: DocWindow, ui: WorkspaceUi, modifier: Modifier = 
     ) {
         when (val load = session.load) {
             PdfSession.Load.Opening -> CircularProgressIndicator()
-            is PdfSession.Load.Failed -> PdfProblem(load.reason)
+            is PdfSession.Load.Failed -> if (load.reason == PdfOpenException.Reason.Encrypted) {
+                PasswordUnlockPrompt(onUnlock = session::unlock)
+            } else {
+                PdfProblem(load.reason)
+            }
             is PdfSession.Load.Ready -> PdfPages(load.doc, session, window.id, ui, window.doc.name, window.doc.uri)
         }
     }
@@ -672,6 +676,43 @@ private fun PageIndicator(viewer: PdfViewerState, pageCount: Int, modifier: Modi
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(horizontal = LeafSpacing.m, vertical = LeafSpacing.xs),
             )
+        }
+    }
+}
+
+@Composable
+private fun PasswordUnlockPrompt(onUnlock: (String) -> Unit) {
+    var password by remember { mutableStateOf("") }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 2.dp,
+        modifier = Modifier.padding(LeafSpacing.xl).widthIn(max = 380.dp),
+    ) {
+        Column(Modifier.padding(LeafSpacing.xl), horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
+            Text("Password protected PDF", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = LeafSpacing.m))
+            Text(
+                "Enter the password to unlock in memory. It is never saved, and AI indexing stays RAM-only.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = LeafSpacing.xs, bottom = LeafSpacing.m),
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text("Password") },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            )
+            TextButton(
+                onClick = { onUnlock(password) },
+                enabled = password.isNotEmpty(),
+                modifier = Modifier.padding(top = LeafSpacing.s),
+            ) {
+                Text("Unlock")
+            }
         }
     }
 }

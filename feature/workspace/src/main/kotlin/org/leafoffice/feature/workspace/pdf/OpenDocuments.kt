@@ -66,10 +66,10 @@ internal class PdfSession(
     private val context: Context,
     private val id: Long,
     private val uri: String,
-    engine: PdfEngine,
+    private val engine: PdfEngine,
     private val aiCache: AiCache,
     private val pages: LruCache<String, Bitmap>,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
 ) {
     sealed interface Load {
         data object Opening : Load
@@ -82,9 +82,32 @@ internal class PdfSession(
 
     @Volatile
     private var closed = false
+    @Volatile
+    private var sessionPassword: String? = null
     private val intelLock = Mutex()
     private var intel: DocumentIntel? = null
     private var tempCopy: File? = null
+
+    /** True when the PDF was unlocked with a password; AI stays RAM-only (no disk cache). */
+    val isPasswordProtected: Boolean get() = !sessionPassword.isNullOrEmpty()
+
+    /** Reopens an encrypted PDF using an in-memory password (never logged or saved). */
+    fun unlock(password: String) {
+        if (closed || password.isEmpty()) return
+        sessionPassword = password
+        load = Load.Opening
+        scope.launch {
+            val result = try {
+                Load.Ready(withContext(NonCancellable) { engine.open(uri, password) })
+            } catch (e: PdfOpenException) {
+                if (e.reason == PdfOpenException.Reason.Encrypted) {
+                    sessionPassword = null
+                }
+                Load.Failed(e.reason)
+            }
+            if (closed && result is Load.Ready) result.doc.close() else load = result
+        }
+    }
 
     init {
         scope.launch {
@@ -172,7 +195,12 @@ internal class PdfSession(
                 target
             } ?: return@withLock null
             tempCopy = copy
-            val opened = DocumentIntel.openPdf(copy.absolutePath, docId, aiCache)
+            val pw = sessionPassword
+            val opened = if (!pw.isNullOrEmpty()) {
+                DocumentIntel.openPdfWithPassword(copy.absolutePath, docId, pw)
+            } else {
+                DocumentIntel.openPdf(copy.absolutePath, docId, aiCache)
+            }
             if (closed) {
                 opened.close()
                 return@withLock null
@@ -188,6 +216,7 @@ internal class PdfSession(
 
     fun close() {
         closed = true
+        sessionPassword = null
         (load as? Load.Ready)?.doc?.close()
         intel?.close()
         intel = null
