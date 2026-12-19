@@ -50,10 +50,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.leafoffice.core.ai.AiRuntimeHolder
 import org.leafoffice.core.ai.AiTier
 import org.leafoffice.core.ai.DeviceCapability
 import org.leafoffice.core.ai.GenerationEvent
-import org.leafoffice.core.ai.LiteRtLmRuntime
 import org.leafoffice.core.ai.ModelManager
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.feature.workspace.doc.WordSession
@@ -71,7 +71,7 @@ internal fun WordAiSheet(session: WordSession, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val modelManager = remember(context) { ModelManager(context) }
     val caps = remember(context) { DeviceCapability.inspect(context) }
-    val runtime = remember { LiteRtLmRuntime() }
+    val runtime = AiRuntimeHolder.runtime
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var prompt by remember { mutableStateOf("") }
@@ -83,7 +83,7 @@ internal fun WordAiSheet(session: WordSession, onDismiss: () -> Unit) {
     var editedText by remember { mutableStateOf("") }
     val activeModel = remember { modelManager.activeModel() }
 
-    DisposableEffect(Unit) { onDispose { scope.launch { runtime.unload() } } }
+    DisposableEffect(Unit) { onDispose { AiRuntimeHolder.unloadAsync() } }
 
     fun run(userPrompt: String) {
         val q = userPrompt.trim()
@@ -228,7 +228,7 @@ internal fun SheetAiSheet(session: SheetSession, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val modelManager = remember(context) { ModelManager(context) }
     val caps = remember(context) { DeviceCapability.inspect(context) }
-    val runtime = remember { LiteRtLmRuntime() }
+    val runtime = AiRuntimeHolder.runtime
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var prompt by remember { mutableStateOf("") }
@@ -240,7 +240,7 @@ internal fun SheetAiSheet(session: SheetSession, onDismiss: () -> Unit) {
     var editedValue by remember { mutableStateOf("") }
     val activeModel = remember { modelManager.activeModel() }
 
-    DisposableEffect(Unit) { onDispose { scope.launch { runtime.unload() } } }
+    DisposableEffect(Unit) { onDispose { AiRuntimeHolder.unloadAsync() } }
 
     fun run(userPrompt: String) {
         val q = userPrompt.trim()

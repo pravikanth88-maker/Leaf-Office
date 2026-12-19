@@ -45,7 +45,9 @@ class LiteRtLmRuntime : LocalModelRuntime {
     override suspend fun load(spec: ModelSpec, modelFile: File): Result<Unit> = lock.withLock {
         withContext(Dispatchers.Default) {
             if (activeModel?.id == spec.id && engine != null) return@withContext Result.success(Unit)
+            // Always release the previous model completely before allocating the next one.
             closeEngine()
+            System.gc()
             runCatching {
                 val attempts = listOf(
                     "GPU/${spec.contextTokens}" to (Backend.GPU() to spec.contextTokens),

@@ -10,6 +10,7 @@ profileinstaller = "1.4.1"
 coroutines = "1.11.0"
 jna = "5.19.1"
 litertlm = "0.18.0"
+junrar = "7.5.5"
 junit = "4.13.2"
 
 # Android
@@ -38,6 +39,7 @@ compose-material-icons-extended = { module = "androidx.compose.material:material
 
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 litertlm-android = { module = "com.google.ai.edge.litertlm:litertlm-android", version.ref = "litertlm" }
+junrar = { module = "com.github.junrar:junrar", version.ref = "junrar" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]

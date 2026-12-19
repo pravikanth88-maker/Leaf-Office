@@ -36,12 +36,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.TextButton
+import org.leafoffice.feature.workspace.ai.LiveAiFab
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -260,9 +259,7 @@ private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: Worksp
             exit = fadeOut(LeafMotion.quick()) + scaleOut(LeafMotion.standard(), targetScale = 0.9f),
             modifier = Modifier.align(Alignment.BottomEnd).padding(LeafSpacing.l),
         ) {
-            SmallFloatingActionButton(onClick = { viewer.aiOpen = true }) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = "Ask local AI")
-            }
+            LiveAiFab(onClick = { viewer.aiOpen = true })
         }
         AnimatedVisibility(
             (viewer.activeTool != PdfTool.None || viewer.hasMarkup || viewer.exporting) && !viewer.searchOpen,

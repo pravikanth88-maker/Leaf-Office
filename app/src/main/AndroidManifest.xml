@@ -117,6 +117,14 @@
                 <data android:pathPattern=".*\\.epub" />
                 <data android:pathPattern=".*\\..*\\.epub" />
                 <data android:pathPattern=".*\\..*\\..*\\.epub" />
+                <data android:pathSuffix=".cbr" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.cbr" />
+                <data android:pathPattern=".*\\..*\\.cbr" />
+                <data android:pathPattern=".*\\..*\\..*\\.cbr" />
+                <data android:pathSuffix=".cbz" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.cbz" />
+                <data android:pathPattern=".*\\..*\\.cbz" />
+                <data android:pathPattern=".*\\..*\\..*\\.cbz" />
             </intent-filter>
 
             <intent-filter>

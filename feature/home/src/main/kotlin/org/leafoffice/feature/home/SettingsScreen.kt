@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
+import org.leafoffice.core.ai.AiRuntimeHolder
 import org.leafoffice.core.ai.DeviceCapability
 import org.leafoffice.core.ai.ModelCatalog
 import org.leafoffice.core.ai.ModelManager
@@ -324,6 +325,7 @@ private fun AiAndPrivacySection() {
                             }) { Text("Use") }
                         }
                         OutlinedButton(onClick = {
+                            AiRuntimeHolder.unloadIfActiveAsync(spec.id)
                             manager.deleteModel(spec)
                             refresh++
                         }) {

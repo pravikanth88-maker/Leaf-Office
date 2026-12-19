@@ -48,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import org.leafoffice.feature.workspace.ai.LiveAiFab
 import org.leafoffice.feature.workspace.ai.WordAiSheet
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -193,12 +194,10 @@ internal fun WordViewer(
                         }
                     }
                 }
-                SmallFloatingActionButton(
+                LiveAiFab(
                     onClick = { aiOpen = true },
                     modifier = Modifier.align(Alignment.BottomEnd).padding(LeafSpacing.l),
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = "Ask local AI")
-                }
+                )
             }
         }
     }

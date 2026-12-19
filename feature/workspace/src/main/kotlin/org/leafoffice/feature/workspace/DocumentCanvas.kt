@@ -32,6 +32,7 @@ import org.leafoffice.core.designsystem.component.FileKindBadge
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.core.model.DocumentRef
 import org.leafoffice.core.model.FileKind
+import org.leafoffice.feature.workspace.comic.ComicViewer
 import org.leafoffice.feature.workspace.doc.WordViewer
 import org.leafoffice.feature.workspace.epub.EpubViewer
 import org.leafoffice.feature.workspace.pdf.BookPdfReader
@@ -44,6 +45,10 @@ import org.leafoffice.feature.workspace.text.TextViewer
 internal fun DocumentView(window: DocWindow, ui: WorkspaceUi, modifier: Modifier = Modifier) {
     if (window.doc.name.endsWith(".epub", ignoreCase = true)) {
         EpubViewer(window, ui, modifier)
+        return
+    }
+    if (window.doc.name.endsWith(".cbr", ignoreCase = true) || window.doc.name.endsWith(".cbz", ignoreCase = true)) {
+        ComicViewer(window, modifier)
         return
     }
     when (window.doc.kind) {

@@ -64,9 +64,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import org.leafoffice.core.ai.AiRuntimeHolder
 import org.leafoffice.core.ai.DeviceCapability
 import org.leafoffice.core.ai.GenerationEvent
-import org.leafoffice.core.ai.LiteRtLmRuntime
 import org.leafoffice.core.ai.ModelCatalog
 import org.leafoffice.core.ai.ModelManager
 import org.leafoffice.core.ai.ModelSpec
@@ -106,7 +106,7 @@ internal fun PdfAiSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val modelManager = remember(context) { ModelManager(context) }
-    val runtime = remember { LiteRtLmRuntime() }
+    val runtime = AiRuntimeHolder.runtime
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var activeModel by remember { mutableStateOf(modelManager.activeModel()) }
@@ -125,7 +125,7 @@ internal fun PdfAiSheet(
     }
 
     DisposableEffect(Unit) {
-        onDispose { scope.launch { runtime.unload() } }
+        onDispose { AiRuntimeHolder.unloadAsync() }
     }
 
     fun ask(promptText: String) {
@@ -498,6 +498,7 @@ internal fun ModelCatalogSheet(onDismiss: () -> Unit) {
                                     }) { Text("Use model") }
                                 }
                                 OutlinedButton(onClick = {
+                                    AiRuntimeHolder.unloadIfActiveAsync(spec.id)
                                     manager.deleteModel(spec)
                                     refreshTick++
                                 }) {

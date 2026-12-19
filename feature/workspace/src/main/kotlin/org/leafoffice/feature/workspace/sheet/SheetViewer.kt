@@ -50,6 +50,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import org.leafoffice.feature.workspace.ai.LiveAiFab
 import org.leafoffice.feature.workspace.ai.SheetAiSheet
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -410,12 +411,10 @@ internal fun SheetViewer(
             }
         }
         if (session.load == SheetSession.Load.Ready) {
-            SmallFloatingActionButton(
+            LiveAiFab(
                 onClick = { aiOpen = true },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(LeafSpacing.l),
-            ) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = "Ask local AI")
-            }
+            )
         }
     }
 }
