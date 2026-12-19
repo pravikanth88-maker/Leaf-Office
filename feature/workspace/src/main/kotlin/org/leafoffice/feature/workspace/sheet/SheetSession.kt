@@ -480,6 +480,19 @@ internal class SheetSession(windowId: Long, doc: DocumentRef) : EditorSession(wi
         }
     }
 
+    /** Sets one cell value or formula as a single undoable step (used by AI edit proposals). */
+    fun applyAiCellEdit(sheetIndex: Int, ref: CellRef, value: String) {
+        mutate { all ->
+            val table = all.getOrNull(sheetIndex) ?: return@mutate all
+            val rows = table.rows.map { it.toMutableList() }.toMutableList()
+            while (rows.size <= ref.row) rows.add(mutableListOf())
+            while (rows[ref.row].size <= ref.col) rows[ref.row].add("")
+            rows[ref.row][ref.col] = value
+            all.toMutableList().apply { set(sheetIndex, table.copy(rows = rows)) }
+        }
+        if (sheetIndex == selectedSheet && ref == active) syncFormula()
+    }
+
     fun clearAllFilters() {
         mutate { all ->
             val table = all.getOrNull(selectedSheet) ?: return@mutate all

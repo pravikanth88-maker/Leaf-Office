@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -45,9 +46,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import org.leafoffice.feature.workspace.ai.SheetAiSheet
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -100,6 +103,7 @@ internal fun SheetViewer(
     var fxMenuOpen by remember { mutableStateOf(false) }
     var toolsOpen by remember { mutableStateOf(false) }
     var statsSheetOpen by remember { mutableStateOf(false) }
+    var aiOpen by remember { mutableStateOf(false) }
 
     val zoom = ui.zoomOf(window.id)
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -119,6 +123,7 @@ internal fun SheetViewer(
             SheetSession.Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             is SheetSession.Load.Error -> EditorMessage(load.message, Modifier.align(Alignment.Center))
             SheetSession.Load.Ready -> {
+                if (aiOpen) SheetAiSheet(session) { aiOpen = false }
                 val sheet = session.sheet
                 val multiSelected = (session.selection.rowCount * session.selection.colCount) >= 2
                 val selStats = remember(sheet.rows, session.selection, session.evaluatedCache, multiSelected) {
@@ -402,6 +407,14 @@ internal fun SheetViewer(
                         }
                     }
                 }
+            }
+        }
+        if (session.load == SheetSession.Load.Ready) {
+            SmallFloatingActionButton(
+                onClick = { aiOpen = true },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(LeafSpacing.l),
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = "Ask local AI")
             }
         }
     }

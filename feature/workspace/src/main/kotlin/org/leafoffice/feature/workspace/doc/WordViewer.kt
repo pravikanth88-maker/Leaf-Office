@@ -31,17 +31,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import org.leafoffice.feature.workspace.ai.WordAiSheet
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -76,6 +83,7 @@ internal fun WordViewer(
     LaunchedEffect(session) { session.load(context) }
     val command = LocalWorkspaceCommands.current
     val ribbon = LocalRibbonVisible.current
+    var aiOpen by remember { mutableStateOf(false) }
 
     val transform = rememberTransformableState { _, zoomChange, _, _ ->
         ui.setZoom(window.id, ui.zoomOf(window.id) * zoomChange)
@@ -94,6 +102,7 @@ internal fun WordViewer(
             WordSession.Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             is WordSession.Load.Error -> EditorMessage(load.message, Modifier.align(Alignment.Center))
             WordSession.Load.Ready -> {
+                if (aiOpen) WordAiSheet(session) { aiOpen = false }
                 val text = session.draft.text
                 val wordCount = remember(text) { wordCount(text) }
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -183,6 +192,12 @@ internal fun WordViewer(
                             }
                         }
                     }
+                }
+                SmallFloatingActionButton(
+                    onClick = { aiOpen = true },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(LeafSpacing.l),
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = "Ask local AI")
                 }
             }
         }
