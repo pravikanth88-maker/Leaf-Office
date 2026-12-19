@@ -13,6 +13,38 @@ const B: f32 = 0.75;
 const PHRASE_BOOST: f32 = 1.5;
 /// Score multiplier for table chunks when the question asks for numbers.
 const TABLE_BOOST: f32 = 1.3;
+/// Weight given to domain synonym terms (lower than exact query terms so exact hits always win).
+const SYNONYM_WEIGHT: f32 = 0.45;
+
+/// Lightweight finance/office synonym groups for zero-model recall boost.
+const SYNONYM_GROUPS: &[&[&str]] = &[
+    &["final", "total", "grand", "net", "payable", "invoice", "sum"],
+    &["cost", "price", "value", "amount", "charge", "fee", "rate"],
+    &["tax", "gst", "vat", "cgst", "sgst", "igst"],
+    &["due", "deadline", "expiry", "maturity", "payable"],
+    &["salary", "pay", "wage", "compensation", "ctc"],
+    &["buyer", "customer", "client", "recipient", "bill"],
+    &["seller", "supplier", "vendor", "merchant"],
+    &["penalty", "fine", "forfeit", "liquidated"],
+    &["terminate", "termination", "cancel", "cancellation"],
+    &["refund", "refundable", "return", "reimburse"],
+];
+
+fn expand_synonyms(base: &[String]) -> Vec<String> {
+    let mut extra = Vec::new();
+    for term in base {
+        for group in SYNONYM_GROUPS {
+            if group.contains(&term.as_str()) {
+                for &syn in *group {
+                    if syn != term.as_str() && !base.iter().any(|t| t == syn) && !extra.iter().any(|t: &String| t == syn) {
+                        extra.push(syn.to_string());
+                    }
+                }
+            }
+        }
+    }
+    extra
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Bm25Index {
@@ -64,15 +96,21 @@ impl Bm25Index {
         q.dedup();
         let n = self.lengths.len() as f32;
         let mut scores: HashMap<usize, f32> = HashMap::new();
-        for term in &q {
-            let Some(list) = self.postings.get(term) else { continue };
+        let add_term = |scores: &mut HashMap<usize, f32>, term: &str, weight: f32| {
+            let Some(list) = self.postings.get(term) else { return };
             let idf = ((n - list.len() as f32 + 0.5) / (list.len() as f32 + 0.5) + 1.0).ln();
             for &(chunk, f) in list {
                 let f = f as f32;
                 let len = self.lengths[chunk as usize] as f32;
                 let norm = 1.0 - B + B * len / self.avg_len.max(1.0);
-                *scores.entry(chunk as usize).or_default() += idf * f * (K1 + 1.0) / (f + K1 * norm);
+                *scores.entry(chunk as usize).or_default() += weight * idf * f * (K1 + 1.0) / (f + K1 * norm);
             }
+        };
+        for term in &q {
+            add_term(&mut scores, term, 1.0);
+        }
+        for syn in expand_synonyms(&q) {
+            add_term(&mut scores, &syn, SYNONYM_WEIGHT);
         }
         let phrase = query.trim().to_lowercase();
         let check_phrase = q.len() >= 2;

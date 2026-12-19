@@ -1,9 +1,12 @@
 package org.leafoffice.app
 
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.graphics.Color
+import org.leafoffice.core.ai.AiRuntimeHolder
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -35,6 +38,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         cleanupSharedCache(this)
+        runCatching { File(cacheDir, "pdf-search").deleteRecursively() }
         if (savedInstanceState == null) incomingUris.value = extractIncomingUris(intent, packageName)
 
         val data = LeafData.get(this)
@@ -80,5 +84,14 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         val uris = extractIncomingUris(intent, packageName)
         if (uris.isNotEmpty()) incomingUris.value = uris
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        ) {
+            AiRuntimeHolder.unloadAsync()
+        }
     }
 }
