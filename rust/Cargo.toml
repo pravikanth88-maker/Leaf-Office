@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/leaf-core", "uniffi-bindgen"]
+members = [
+    "crates/leaf-core",
+    "crates/leaf-ir",
+    "crates/leaf-intel",
+    "crates/leaf-storage",
+    "uniffi-bindgen",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +15,13 @@ license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 uniffi = "0.33"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-segmentation = "1.14"
+rusqlite = { version = "0.44", features = ["bundled"] }
+leaf-ir = { path = "crates/leaf-ir" }
+leaf-intel = { path = "crates/leaf-intel" }
+leaf-storage = { path = "crates/leaf-storage" }
 
 [profile.release]
 opt-level = 3

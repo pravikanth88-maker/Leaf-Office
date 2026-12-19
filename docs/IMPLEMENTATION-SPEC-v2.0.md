@@ -85,6 +85,12 @@ members = [
 New workspace deps: `serde` (derive), `serde_json`, `rusqlite` (feature `bundled`), `sha2`,
 `unicode-segmentation`. Record the `.so` size per ABI before and after; budget **+2 MB** per ABI.
 
+Measured after the first Phase 1 build (2026-12-19): `libleaf_core.so` arm64-v8a 2.21 → 4.74 MB,
+armeabi-v7a 1.63 → 3.94 MB, x86_64 2.36 → 4.95 MB — **about +2.5 MB per ABI, over budget**.
+Bundled SQLite is most of it. Options: move `leaf-storage` to Android's built-in SQLite (Kotlin side,
+Rust keeps serialising chunks/BM25 to bytes), or build `libsqlite3-sys` with `opt-level = "s"`
+and SQLite compile-time omissions. Decide before Phase 3.
+
 ### 1.1 `leaf-ir` — pure data model (`serde` only)
 
 Files: `rust/crates/leaf-ir/src/{lib.rs, model.rs, sheet.rs, error.rs}`.
@@ -267,27 +273,41 @@ CREATE TABLE ai_messages(id TEXT PRIMARY KEY, doc_id TEXT, role TEXT, content TE
 
 ### 1.5 UniFFI surface (`leaf-core/src/intel.rs`)
 
-```rust
-#[uniffi::export] fn intel_open_storage(path: String) -> Result<(), IntelError>;
-#[uniffi::export] fn intel_clear_all(path: String) -> Result<(), IntelError>;
+As built (`rust/crates/leaf-core/src/intel.rs`):
 
-#[derive(uniffi::Object)] pub struct DocumentIndex { /* IR + chunks + BM25 */ }
+```rust
+#[uniffi::export] fn document_id_for(uri: String) -> String;          // SHA-256 of the URI
+#[uniffi::export] fn intel_delete_document(storage_path: String, doc_id: String) -> Result<(), IntelError>;
+#[uniffi::export] fn intel_clear_all(storage_path: String) -> Result<(), IntelError>;
+
+#[derive(uniffi::Object)] pub struct DocumentIndex { /* IR + chunks + BM25 + vectors + cache */ }
 
 #[uniffi::export]
 impl DocumentIndex {
-    #[uniffi::constructor] fn open_pdf(path: String, doc_id: String) -> Result<Arc<Self>, IntelError>;
-    #[uniffi::constructor] fn from_ir_json(ir_json: String) -> Result<Arc<Self>, IntelError>;
-    fn update_ir_json(&self, ir_json: String) -> Result<(), IntelError>; // new revision, re-chunk
+    // Reuses the cached IR, chunks and BM25 when the file fingerprint matches; otherwise
+    // parses, indexes and saves. storage_path = None → no cache.
+    #[uniffi::constructor] fn open_pdf(path: String, doc_id: String, storage_path: Option<String>) -> Result<Arc<Self>, IntelError>;
+    #[uniffi::constructor] fn from_ir_json(ir_json: String, storage_path: Option<String>) -> Result<Arc<Self>, IntelError>;
+    fn update_ir_json(&self, ir_json: String) -> Result<(), IntelError>; // newer revision only
+    fn document_id(&self) -> String;
+    fn revision(&self) -> u64;
     fn info_json(&self) -> String;
     fn outline_json(&self) -> String;
+    fn block_json(&self, node_id: String) -> Option<String>;
+    fn unit_text(&self, unit_index: u32) -> Option<String>;
+    fn stats(&self) -> IndexStatsDto;
     fn search(&self, query: String, limit: u32, cursor: Option<String>) -> SearchPageDto;
-    fn get_context(&self, query: String, budget: BudgetDto, focus_unit: Option<u32>) -> PackedContextDto;
-    fn get_block_json(&self, node_id: String) -> Option<String>;
+    fn get_context(&self, question: String, budget: BudgetDto, focus_unit: Option<u32>,
+                   query_vector: Option<Vec<f32>>) -> PackedContextDto; // sources carry "[S1] Page 3 · …" headers
+    fn use_embedding_model(&self, model_id: String, dim: u32) -> u32; // loads cached vectors
     fn chunks_needing_embeddings(&self, model_id: String, limit: u32) -> Vec<ChunkDto>;
-    fn store_embeddings(&self, model_id: String, entries: Vec<ChunkEmbeddingDto>) -> Result<(), IntelError>;
-    fn set_query_embedding(&self, model_id: String, vector: Vec<f32>); // enables hybrid in next get_context
+    fn store_embeddings(&self, model_id: String, dim: u32, entries: Vec<ChunkEmbeddingDto>) -> Result<(), IntelError>;
 }
 ```
+
+The cache also stores the IR JSON (`documents.ir_json`), so reopening an unchanged PDF skips
+parsing entirely. PDF image blocks are not extracted into the IR in Phase 1 (decoding pictures is
+slow and the chunker ignores images without captions).
 
 Kotlin wrapper `core/engine/.../DocumentIntel.kt`, mirroring `PdfContents.kt`: all calls on
 `Dispatchers.Default`, `AutoCloseable`, sealed `IntelException`.

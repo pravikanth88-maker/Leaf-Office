@@ -13,3 +13,7 @@ crate-type = ["cdylib", "lib"]
 lopdf = { version = "0.48.0", default-features = false }
 png = "0.18.1"
 uniffi = { workspace = true }
+leaf-ir = { workspace = true }
+leaf-intel = { workspace = true }
+leaf-storage = { workspace = true }
+serde_json = { workspace = true }

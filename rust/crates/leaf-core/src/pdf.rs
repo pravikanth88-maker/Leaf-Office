@@ -824,11 +824,11 @@ impl<'a> Walker<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A minimal one-page PDF with a 3-column table drawn with Helvetica and one 2×2 RGB picture.
-    fn sample_pdf() -> Vec<u8> {
+    pub(crate) fn sample_pdf() -> Vec<u8> {
         use lopdf::dictionary;
         let mut doc = Document::with_version("1.5");
         let pages_id = doc.new_object_id();
