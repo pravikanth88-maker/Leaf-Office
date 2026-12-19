@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -134,6 +136,13 @@ internal fun PdfAiSheet(
     var busy by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     val messages = remember { mutableStateListOf<AiChatItem>() }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
 
     LaunchedEffect(session.documentId, session.isPasswordProtected) {
         activeModel = modelManager.activeModel()
@@ -159,6 +168,10 @@ internal fun PdfAiSheet(
         busy = true
         statusText = "Searching document…"
 
+        val recentHistory = messages.takeLast(4).joinToString("\n") { m ->
+            val role = if (m.role == "user") "User" else "Assistant"
+            "$role: ${m.content.take(240)}"
+        }
         val userMsg = AiChatItem(UUID.randomUUID().toString(), "user", q)
         messages += userMsg
         if (!session.isPasswordProtected) {
@@ -205,6 +218,12 @@ internal fun PdfAiSheet(
                     appendLine(contextBlock)
                     appendLine("</document>")
                     appendLine()
+                    if (recentHistory.isNotBlank()) {
+                        appendLine("<history>")
+                        appendLine(recentHistory)
+                        appendLine("</history>")
+                        appendLine()
+                    }
                     appendLine("Question: $q")
                 }
 
@@ -264,6 +283,7 @@ internal fun PdfAiSheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .padding(horizontal = LeafSpacing.l)
                 .padding(bottom = LeafSpacing.l),
         ) {
@@ -345,6 +365,7 @@ internal fun PdfAiSheet(
                 Spacer(Modifier.height(LeafSpacing.s))
 
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 120.dp, max = 340.dp),
