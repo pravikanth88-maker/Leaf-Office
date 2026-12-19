@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
 import org.leafoffice.core.ai.AiRuntimeHolder
 import org.leafoffice.core.ai.DeviceCapability
+import org.leafoffice.core.ai.GenerationEvent
 import org.leafoffice.core.ai.ModelCatalog
 import org.leafoffice.core.ai.ModelManager
 import org.leafoffice.core.ai.ModelSpec
@@ -356,10 +357,46 @@ private fun AiAndPrivacySection() {
         }
     }
 
-    OutlinedButton(onClick = {
-        runCatching { AiCache(context).use { it.clearAll() } }
-        notice = "Cleared all AI indexes and chat history."
-    }) { Text("Clear AI cache & chat history") }
+    Row(horizontalArrangement = Arrangement.spacedBy(LeafSpacing.s)) {
+        OutlinedButton(onClick = {
+            runCatching { AiCache(context).use { it.clearAll() } }
+            notice = "Cleared all AI indexes and chat history."
+        }) { Text("Clear AI cache & chat history") }
+        OutlinedButton(
+            enabled = active != null,
+            onClick = {
+                val model = active ?: return@OutlinedButton
+                notice = "Benchmarking ${model.name}…"
+                scope.launch {
+                    val runtime = AiRuntimeHolder.runtime
+                    val t0 = System.currentTimeMillis()
+                    val loadRes = runtime.load(model, manager.fileFor(model))
+                    if (loadRes.isFailure) {
+                        notice = loadRes.exceptionOrNull()?.message ?: "Benchmark load failed."
+                        return@launch
+                    }
+                    val loadMs = System.currentTimeMillis() - t0
+                    var ttftMs = -1L
+                    var chars = 0
+                    val genStart = System.currentTimeMillis()
+                    runtime.generate("Reply with one sentence: Leaf Office runs offline.").collect { ev ->
+                        when (ev) {
+                            is GenerationEvent.Token -> {
+                                if (ttftMs < 0) ttftMs = System.currentTimeMillis() - genStart
+                                chars += ev.text.length
+                            }
+                            is GenerationEvent.Done -> {
+                                val usedHeapMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024)
+                                notice = "${model.name}: load ${loadMs} ms · TTFT ${ttftMs} ms · ${ev.durationMs} ms (${chars} chars) · heap ${usedHeapMb} MB"
+                            }
+                            is GenerationEvent.Error -> notice = ev.message
+                        }
+                    }
+                    AiRuntimeHolder.unloadAsync()
+                }
+            },
+        ) { Text("Benchmark model") }
+    }
 }
 
 /** A small mock document that plays the chosen close and minimize effects on demand. */

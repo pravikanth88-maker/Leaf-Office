@@ -72,6 +72,7 @@ import org.leafoffice.core.ai.ModelManager
 import org.leafoffice.core.ai.ModelSpec
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.core.engine.ContextBudget
+import org.leafoffice.feature.workspace.ai.OfflineVoiceButton
 import java.util.UUID
 
 private data class AiCitation(val page: Int, val label: String)
@@ -380,6 +381,11 @@ internal fun PdfAiSheet(
                 Spacer(Modifier.height(LeafSpacing.s))
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    OfflineVoiceButton(
+                        enabled = !busy,
+                        onTranscript = { question = it },
+                        onError = { statusText = it },
+                    )
                     OutlinedTextField(
                         value = question,
                         onValueChange = { question = it },

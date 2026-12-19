@@ -425,8 +425,20 @@ private fun AiPromptRow(
     placeholder: String,
     onSend: () -> Unit,
 ) {
+    var voiceError by remember { mutableStateOf<String?>(null) }
     Spacer(Modifier.height(LeafSpacing.xs))
+    voiceError?.let {
+        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        OfflineVoiceButton(
+            enabled = true,
+            onTranscript = { text ->
+                voiceError = null
+                onValueChange(text)
+            },
+            onError = { voiceError = it },
+        )
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
