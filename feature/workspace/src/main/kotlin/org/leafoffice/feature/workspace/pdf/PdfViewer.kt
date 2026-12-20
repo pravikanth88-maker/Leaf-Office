@@ -152,6 +152,12 @@ private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: Worksp
     val night = ui.nightPages
 
     SearchRunner(doc, session, viewer)
+    LaunchedEffect(viewer.citationHighlight) {
+        if (viewer.citationHighlight != null) {
+            delay(4000)
+            viewer.citationHighlight = null
+        }
+    }
     if (viewer.exportPagesOpen) {
         val base = fileName.substringBeforeLast('.').ifBlank { "Page" }
         PdfImageExportDialog(
@@ -525,6 +531,19 @@ private fun PdfPage(
                             )
                         }
                     }
+                }
+                viewer.citationHighlight?.takeIf { it.page == index }?.let { ch ->
+                    val r = ch.rect
+                    val pad = 4.dp.toPx()
+                    val tl = Offset(r.left * scale - pad, r.top * scale - pad)
+                    val sz = Size((r.right - r.left) * scale + 2 * pad, (r.bottom - r.top) * scale + 2 * pad)
+                    drawRect(Color(0xFF00BFA5).copy(alpha = 0.20f), topLeft = tl, size = sz)
+                    drawRect(
+                        Color(0xFF00897B),
+                        topLeft = tl,
+                        size = sz,
+                        style = Stroke(width = 2.dp.toPx()),
+                    )
                 }
                 fun drawNormalizedStroke(pts: List<Offset>, isHighlight: Boolean, widthScale: Float) {
                     if (pts.size < 2) return

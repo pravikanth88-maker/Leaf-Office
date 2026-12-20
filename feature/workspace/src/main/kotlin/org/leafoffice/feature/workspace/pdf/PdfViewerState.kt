@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import org.leafoffice.core.pdf.PdfMatch
+import org.leafoffice.core.pdf.PdfRect
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -37,6 +38,12 @@ internal data class PdfKeywordHit(
     val page: Int,
     val label: String,
     val snippet: String,
+)
+
+/** A temporary highlight box drawn when the user jumps from an AI citation chip. */
+internal data class CitationHighlight(
+    val page: Int,
+    val rect: PdfRect,
 )
 
 /** Jumps further than this many screens cut rather than scroll past every page in between. */
@@ -112,6 +119,7 @@ internal class PdfViewerState {
     var query by mutableStateOf("")
     val matches = mutableStateListOf<PdfMatch>()
     val keywordHits = mutableStateListOf<PdfKeywordHit>()
+    var citationHighlight by mutableStateOf<CitationHighlight?>(null)
     var currentMatch by mutableIntStateOf(-1)
     var searching by mutableStateOf(false)
 
@@ -175,6 +183,23 @@ internal class PdfViewerState {
         val hit = keywordHits.getOrNull(index) ?: return
         currentMatch = index
         goToPage(hit.page)
+    }
+
+    /** Jumps directly to an AI citation's paragraph/table [rect] and highlights it briefly. */
+    suspend fun goToBlock(page: Int, rect: PdfRect?) {
+        val l = layout ?: return
+        if (rect == null) {
+            citationHighlight = null
+            goToPage(page)
+            return
+        }
+        val safePage = page.coerceIn(0, l.pageCount - 1)
+        citationHighlight = CitationHighlight(safePage, rect)
+        val scale = l.pageScale(safePage)
+        val centreX = l.pageLeft + (rect.left + rect.right) / 2 * scale
+        panX = (centreX - viewport.width / 2f).coerceIn(0f, maxPan)
+        val y = l.itemTop(safePage) + l.gapPx + rect.top * scale
+        scrollTo(l, y - viewport.height / 3f)
     }
 
     /** Smooth for nearby targets; for far ones, cut most of the way and glide the rest. */

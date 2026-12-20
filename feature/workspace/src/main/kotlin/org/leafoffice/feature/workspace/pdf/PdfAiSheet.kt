@@ -74,6 +74,7 @@ import org.leafoffice.core.ai.ModelManager
 import org.leafoffice.core.ai.ModelSpec
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.core.engine.ContextBudget
+import org.leafoffice.core.pdf.PdfRect
 import org.leafoffice.feature.workspace.ai.AiThinkingIndicator
 import org.leafoffice.feature.workspace.ai.AnimatedChatBubbleEntry
 import org.leafoffice.feature.workspace.ai.AssistantBubbleShape
@@ -82,7 +83,12 @@ import org.leafoffice.feature.workspace.ai.StreamingCursorText
 import org.leafoffice.feature.workspace.ai.UserBubbleShape
 import java.util.UUID
 
-private data class AiCitation(val page: Int, val label: String)
+private data class AiCitation(
+    val page: Int,
+    val label: String,
+    val nodeId: String? = null,
+    val snippet: String? = null,
+)
 
 private data class AiChatItem(
     val id: String,
@@ -92,16 +98,45 @@ private data class AiChatItem(
 )
 
 private fun encodeCitations(citations: List<AiCitation>): String = JSONArray().apply {
-    for (c in citations) put(JSONObject().put("page", c.page).put("label", c.label))
+    for (c in citations) {
+        put(
+            JSONObject()
+                .put("page", c.page)
+                .put("label", c.label)
+                .apply {
+                    c.nodeId?.let { put("nodeId", it) }
+                    c.snippet?.let { put("snippet", it) }
+                },
+        )
+    }
 }.toString()
 
 private fun decodeCitations(json: String): List<AiCitation> = runCatching {
     val arr = JSONArray(json)
     List(arr.length()) { i ->
         val o = arr.getJSONObject(i)
-        AiCitation(o.optInt("page", 0), o.optString("label", "Page ${o.optInt("page", 0) + 1}"))
+        AiCitation(
+            page = o.optInt("page", 0),
+            label = o.optString("label", "Page ${o.optInt("page", 0) + 1}"),
+            nodeId = o.optString("nodeId").takeIf { it.isNotBlank() },
+            snippet = o.optString("snippet").takeIf { it.isNotBlank() },
+        )
     }
 }.getOrDefault(emptyList())
+
+/** Parses `provenance.bbox` (`x, y, width, height`) from Rust `blockJson(...)` into a [PdfRect]. */
+private fun parseBlockRect(blockJson: String?): PdfRect? {
+    if (blockJson.isNullOrBlank()) return null
+    return runCatching {
+        val obj = JSONObject(blockJson)
+        val bbox = obj.optJSONObject("provenance")?.optJSONObject("bbox") ?: return null
+        val x = bbox.getDouble("x").toFloat()
+        val y = bbox.getDouble("y").toFloat()
+        val w = bbox.getDouble("width").toFloat()
+        val h = bbox.getDouble("height").toFloat()
+        if (w <= 0f || h <= 0f) null else PdfRect(x, y, x + w, y + h)
+    }.getOrNull()
+}
 
 private val THINK_BLOCK_REGEX = Regex("""<think>[\s\S]*?(?:</think>|$)""")
 private val SOURCE_MARKER_REGEX = Regex("""\[S(\d+)]""")
@@ -201,9 +236,25 @@ internal fun PdfAiSheet(
                 val fullPageText = intel.unitText(viewer.currentPage)
                 val useFullPage = stats.units <= 2u && !fullPageText.isNullOrBlank() && fullPageText.length <= 10_000
                 val indexedCitations = if (useFullPage) {
-                    listOf(1 to AiCitation(viewer.currentPage, "Page ${viewer.currentPage + 1}"))
+                    val bestNode = packed.sources.firstOrNull { it.unitIndex.toInt() == viewer.currentPage }?.sourceNodes?.firstOrNull()
+                    val bestSnippet = packed.sources.firstOrNull { it.unitIndex.toInt() == viewer.currentPage }?.text?.take(48)
+                    listOf(
+                        1 to AiCitation(
+                            page = viewer.currentPage,
+                            label = "Page ${viewer.currentPage + 1}",
+                            nodeId = bestNode,
+                            snippet = bestSnippet,
+                        ),
+                    )
                 } else {
-                    packed.sources.map { it.number.toInt() to AiCitation(it.unitIndex.toInt(), it.unitLabel) }
+                    packed.sources.map { s ->
+                        s.number.toInt() to AiCitation(
+                            page = s.unitIndex.toInt(),
+                            label = s.unitLabel,
+                            nodeId = s.sourceNodes.firstOrNull(),
+                            snippet = s.text.replace('\n', ' ').trim().take(48),
+                        )
+                    }
                 }
                 val citations = indexedCitations.map { it.second }.distinctBy { it.page }
                 val contextBlock = if (useFullPage) {
@@ -408,12 +459,22 @@ internal fun PdfAiSheet(
                                             Spacer(Modifier.height(LeafSpacing.xs))
                                             FlowRow(horizontalArrangement = Arrangement.spacedBy(LeafSpacing.xs)) {
                                                 for (c in msg.citations) {
+                                                    val chipLabel = if (!c.snippet.isNullOrBlank()) {
+                                                        "${c.label} · ${c.snippet.take(26)}…"
+                                                    } else {
+                                                        c.label
+                                                    }
                                                     AssistChip(
                                                         onClick = {
-                                                            scope.launch { viewer.goToPage(c.page) }
+                                                            scope.launch {
+                                                                val rect = c.nodeId?.let { nid ->
+                                                                    session.ensureIntel()?.blockJson(nid)?.let(::parseBlockRect)
+                                                                }
+                                                                viewer.goToBlock(c.page, rect)
+                                                            }
                                                             onDismiss()
                                                         },
-                                                        label = { Text(c.label) },
+                                                        label = { Text(chipLabel) },
                                                     )
                                                 }
                                             }
