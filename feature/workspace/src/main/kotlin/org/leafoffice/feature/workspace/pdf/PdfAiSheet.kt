@@ -74,7 +74,12 @@ import org.leafoffice.core.ai.ModelManager
 import org.leafoffice.core.ai.ModelSpec
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.core.engine.ContextBudget
+import org.leafoffice.feature.workspace.ai.AiThinkingIndicator
+import org.leafoffice.feature.workspace.ai.AnimatedChatBubbleEntry
+import org.leafoffice.feature.workspace.ai.AssistantBubbleShape
 import org.leafoffice.feature.workspace.ai.OfflineVoiceButton
+import org.leafoffice.feature.workspace.ai.StreamingCursorText
+import org.leafoffice.feature.workspace.ai.UserBubbleShape
 import java.util.UUID
 
 private data class AiCitation(val page: Int, val label: String)
@@ -373,36 +378,45 @@ internal fun PdfAiSheet(
                 ) {
                     items(messages, key = { it.id }) { msg ->
                         val isUser = msg.role == "user"
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isUser) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.padding(LeafSpacing.m)) {
-                                Text(
-                                    msg.content.ifEmpty { "…" },
-                                    style = MaterialTheme.typography.bodyMedium,
+                        val isStreamingThis = busy && !isUser && msg.id == messages.lastOrNull()?.id
+                        AnimatedChatBubbleEntry(fromUser = isUser) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+                            ) {
+                                Surface(
+                                    shape = if (isUser) UserBubbleShape else AssistantBubbleShape,
                                     color = if (isUser) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                        MaterialTheme.colorScheme.primaryContainer
                                     } else {
-                                        MaterialTheme.colorScheme.onSurface
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
                                     },
-                                )
-                                if (msg.citations.isNotEmpty()) {
-                                    Spacer(Modifier.height(LeafSpacing.xs))
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(LeafSpacing.xs)) {
-                                        for (c in msg.citations) {
-                                            AssistChip(
-                                                onClick = {
-                                                    scope.launch { viewer.goToPage(c.page) }
-                                                    onDismiss()
-                                                },
-                                                label = { Text(c.label) },
-                                            )
+                                    modifier = Modifier.fillMaxWidth(if (isUser) 0.88f else 0.96f),
+                                ) {
+                                    Column(Modifier.padding(LeafSpacing.m)) {
+                                        StreamingCursorText(
+                                            text = msg.content.ifEmpty { " " },
+                                            isStreaming = isStreamingThis,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (isUser) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                        )
+                                        if (msg.citations.isNotEmpty() && !isStreamingThis) {
+                                            Spacer(Modifier.height(LeafSpacing.xs))
+                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(LeafSpacing.xs)) {
+                                                for (c in msg.citations) {
+                                                    AssistChip(
+                                                        onClick = {
+                                                            scope.launch { viewer.goToPage(c.page) }
+                                                            onDismiss()
+                                                        },
+                                                        label = { Text(c.label) },
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -411,17 +425,8 @@ internal fun PdfAiSheet(
                     }
                 }
 
-                if (statusText != null) {
-                    Spacer(Modifier.height(LeafSpacing.xs))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(LeafSpacing.s))
-                        Text(
-                            statusText!!,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                statusText?.let {
+                    AiThinkingIndicator(statusText = it)
                 }
 
                 Spacer(Modifier.height(LeafSpacing.s))

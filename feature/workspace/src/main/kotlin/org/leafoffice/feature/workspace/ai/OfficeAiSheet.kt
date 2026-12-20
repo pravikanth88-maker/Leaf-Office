@@ -410,11 +410,7 @@ private fun AiSheetHeader(title: String, subtitle: String, onDismiss: () -> Unit
 
 @Composable
 private fun AiStatusRow(text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-        Spacer(Modifier.width(LeafSpacing.s))
-        Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    AiThinkingIndicator(statusText = text)
 }
 
 @Composable
