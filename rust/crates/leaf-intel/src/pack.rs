@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::chunker::Chunk;
-use crate::tokens::estimate_tokens;
+use crate::tokens::{estimate_tokens, sentences};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ContextBudget {
@@ -121,6 +121,98 @@ pub fn pack(ranked: &[usize], chunks: &[Chunk], budget: &ContextBudget) -> Packe
         });
     }
     out
+}
+
+/// The shortest page excerpt worth giving a model.
+const MIN_EXCERPT_TOKENS: u32 = 48;
+
+/// Packs [units] (each page's first chunk and full text, in document order) for a summary. Short
+/// pages are kept whole and long ones cut to an equal share; when there are too many pages for a
+/// useful excerpt each, an even spread of them is used. `max_sources` does not apply.
+pub fn pack_overview(units: &[(&Chunk, String)], budget: &ContextBudget) -> PackedContext {
+    let available = budget.available();
+    let mut out = PackedContext::default();
+    // The number is replaced below; a long one keeps the estimate on the safe side.
+    let header_cost = |chunk: &Chunk| estimate_tokens(&source_header(9999, chunk)) + 1;
+    let smallest = units.iter().map(|(c, _)| header_cost(c)).max().unwrap_or(0) + MIN_EXCERPT_TOKENS;
+    let whole: u32 = units.iter().map(|(c, t)| header_cost(c) + estimate_tokens(t)).sum();
+    let fits = (available / smallest.max(1)) as usize;
+    let picked: Vec<usize> = if whole <= available || units.len() <= fits {
+        (0..units.len()).collect()
+    } else {
+        match fits {
+            0 => vec![],
+            1 => vec![0],
+            n => (0..n).map(|i| i * (units.len() - 1) / (n - 1)).collect(),
+        }
+    };
+    out.truncated = picked.len() < units.len();
+
+    // The largest share that, with shorter pages kept whole, still fits.
+    let mut left = available.saturating_sub(picked.iter().map(|&i| header_cost(units[i].0)).sum());
+    let mut sizes: Vec<u32> = picked.iter().map(|&i| estimate_tokens(&units[i].1)).collect();
+    sizes.sort_unstable();
+    let mut share = u32::MAX;
+    for (i, size) in sizes.iter().enumerate() {
+        let equal = left / (sizes.len() - i) as u32;
+        if *size > equal {
+            share = equal;
+            break;
+        }
+        left -= size;
+    }
+
+    for i in picked {
+        let (chunk, full) = &units[i];
+        let cut = estimate_tokens(full) > share;
+        let text = if cut { excerpt(full, share) } else { full.clone() };
+        out.truncated |= cut;
+        if text.is_empty() {
+            continue;
+        }
+        let number = out.sources.len() as u32 + 1;
+        let tokens = estimate_tokens(&text) + header_cost(chunk);
+        out.used_tokens += tokens;
+        out.sources.push(PackedSource {
+            number,
+            chunk_id: chunk.id.clone(),
+            unit_index: chunk.unit_index,
+            unit_label: chunk.unit_label.clone(),
+            section_path: chunk.section_path.clone(),
+            source_nodes: chunk.source_nodes.clone(),
+            is_table: chunk.is_table,
+            text,
+            tokens,
+        });
+    }
+    out
+}
+
+/// The start of [text] in whole sentences, at most [max_tokens].
+fn excerpt(text: &str, max_tokens: u32) -> String {
+    let mut out = String::new();
+    for sentence in sentences(text) {
+        let next = format!("{out}{sentence}");
+        if estimate_tokens(&next) > max_tokens {
+            break;
+        }
+        out = next;
+    }
+    if out.is_empty() {
+        // One sentence longer than the whole share.
+        let mut n = text.chars().count();
+        while n > 0 {
+            out = text.chars().take(n).collect();
+            if estimate_tokens(&out) <= max_tokens {
+                break;
+            }
+            n = n * 3 / 4;
+        }
+        if n == 0 {
+            out.clear();
+        }
+    }
+    out.trim_end().to_string()
 }
 
 /// The line that introduces a source in the prompt.

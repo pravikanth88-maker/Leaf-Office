@@ -75,8 +75,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.leafoffice.core.data.AppPalette
 import org.leafoffice.core.data.LeafData
 import org.leafoffice.core.data.TextSize
@@ -359,8 +361,14 @@ private fun AiAndPrivacySection() {
 
     Row(horizontalArrangement = Arrangement.spacedBy(LeafSpacing.s)) {
         OutlinedButton(onClick = {
-            runCatching { AiCache(context).use { it.clearAll() } }
-            notice = "Cleared all AI indexes and chat history."
+            scope.launch {
+                val cleared = withContext(Dispatchers.IO) { runCatching { AiCache(context).use { it.clearAll() } }.isSuccess }
+                notice = if (cleared) {
+                    "Cleared all AI indexes and chat history."
+                } else {
+                    "Couldn't clear the AI cache and chat history. Close any open documents and try again."
+                }
+            }
         }) { Text("Clear AI cache & chat history") }
         OutlinedButton(
             enabled = active != null,

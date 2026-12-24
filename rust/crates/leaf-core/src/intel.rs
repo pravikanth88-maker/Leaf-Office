@@ -322,6 +322,14 @@ impl DocumentIndex {
         packed_dto(packed, &index)
     }
 
+    /// The whole document for a summary: every page, or an even spread of page openings when it
+    /// is too long for [budget] (`truncated` is then true).
+    pub fn get_overview(&self, budget: BudgetDto) -> PackedContextDto {
+        let index = self.index.lock().unwrap();
+        let packed = index.overview(&budget.into());
+        packed_dto(packed, &index)
+    }
+
     /// Loads cached embeddings (supplied by Kotlin from Android's SQLite cache) for hybrid search.
     pub fn load_embeddings(&self, model_id: String, dim: u32, entries: Vec<ChunkEmbeddingDto>) -> u32 {
         let pairs: Vec<(String, Vec<f32>)> = entries.into_iter().map(|e| (e.chunk_id, e.vector)).collect();
@@ -359,6 +367,12 @@ fn pdf_error(e: PdfError) -> IntelError {
         PdfError::Password => IntelError::Password,
         other => IntelError::Unreadable { detail: other.to_string() },
     }
+}
+
+/// How many model tokens [text] takes; errs on the high side.
+#[uniffi::export]
+pub fn estimate_tokens(text: String) -> u32 {
+    leaf_intel::estimate_tokens(&text)
 }
 
 /// Stable id for a document from its content URI (the URI itself is never stored).

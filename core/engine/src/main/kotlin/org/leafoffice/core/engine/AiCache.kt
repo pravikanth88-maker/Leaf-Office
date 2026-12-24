@@ -194,6 +194,7 @@ class AiCache(context: Context, dbFile: File = DocumentIntel.storageFile(context
         }
     }
 
+    /** Deletes every index and chat. Throws if they could not be deleted. */
     fun clearAll() {
         val db = writableDatabase
         db.beginTransaction()
@@ -205,7 +206,8 @@ class AiCache(context: Context, dbFile: File = DocumentIntel.storageFile(context
         } finally {
             db.endTransaction()
         }
-        db.execSQL("VACUUM")
+        // Only reclaims space; everything is already deleted, so a busy database is no failure.
+        runCatching { db.execSQL("VACUUM") }
     }
 
     companion object {

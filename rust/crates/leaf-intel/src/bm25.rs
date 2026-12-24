@@ -88,9 +88,19 @@ impl Bm25Index {
         self.lengths.is_empty()
     }
 
-    /// Best chunks for [query], highest score first. [chunks] must be the ones the index was
-    /// built from (used for the phrase check).
+    /// Chunks containing words of [query], highest score first. [chunks] must be the ones the
+    /// index was built from (used for the phrase check).
     pub fn search(&self, query: &str, chunks: &[Chunk], boost_tables: bool) -> Vec<Hit> {
+        self.ranked(query, chunks, boost_tables, false)
+    }
+
+    /// Like [Self::search], but also finds related words (price for cost). For choosing what a
+    /// model reads; someone searching for a word expects to see that word.
+    pub fn search_related(&self, query: &str, chunks: &[Chunk], boost_tables: bool) -> Vec<Hit> {
+        self.ranked(query, chunks, boost_tables, true)
+    }
+
+    fn ranked(&self, query: &str, chunks: &[Chunk], boost_tables: bool, related: bool) -> Vec<Hit> {
         let mut q = terms(query);
         q.sort();
         q.dedup();
@@ -109,8 +119,10 @@ impl Bm25Index {
         for term in &q {
             add_term(&mut scores, term, 1.0);
         }
-        for syn in expand_synonyms(&q) {
-            add_term(&mut scores, &syn, SYNONYM_WEIGHT);
+        if related {
+            for syn in expand_synonyms(&q) {
+                add_term(&mut scores, &syn, SYNONYM_WEIGHT);
+            }
         }
         let phrase = query.trim().to_lowercase();
         let check_phrase = q.len() >= 2;
@@ -177,6 +189,16 @@ mod tests {
         let boosted = idx.search("rent", &chunks, true);
         assert!((score(&boosted, 3) / score(&plain, 3) - TABLE_BOOST).abs() < 1e-4);
         assert_eq!(score(&boosted, 0), score(&plain, 0));
+    }
+
+    #[test]
+    fn only_related_search_finds_synonyms() {
+        let chunks = vec![chunk(0, "The rate is fixed.", false), chunk(1, "The price includes a fee.", false)];
+        let idx = Bm25Index::build(&chunks);
+        let exact: Vec<usize> = idx.search("rate", &chunks, false).iter().map(|h| h.chunk).collect();
+        assert_eq!(exact, [0]);
+        let related: Vec<usize> = idx.search_related("rate", &chunks, false).iter().map(|h| h.chunk).collect();
+        assert_eq!(related, [0, 1]);
     }
 
     #[test]

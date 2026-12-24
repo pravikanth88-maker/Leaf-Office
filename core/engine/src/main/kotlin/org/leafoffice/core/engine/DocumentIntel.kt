@@ -11,6 +11,7 @@ import org.leafoffice.core.engine.ffi.IntelException
 import org.leafoffice.core.engine.ffi.PackedContextDto
 import org.leafoffice.core.engine.ffi.SearchPageDto
 import org.leafoffice.core.engine.ffi.documentIdFor
+import org.leafoffice.core.engine.ffi.estimateTokens as estimateTokensNative
 import org.leafoffice.core.engine.ffi.fingerprintFile
 import java.io.File
 
@@ -83,6 +84,12 @@ class DocumentIntel private constructor(
         index.getContext(question, budget.toDto(), focusUnit?.toUInt(), queryVector?.toList())
     }
 
+    /**
+     * The whole document for a summary: every page, or an even spread of page openings when it is
+     * too long for [budget] (`truncated` is then true).
+     */
+    suspend fun overview(budget: ContextBudget): PackedContextDto = onEngine { index.getOverview(budget.toDto()) }
+
     /** Replaces the document after an edit (Word and spreadsheet sessions). Older revisions are ignored. */
     suspend fun update(irJson: String) = onEngine {
         index.updateIrJson(irJson)
@@ -119,6 +126,9 @@ class DocumentIntel private constructor(
     companion object {
         /** The AI cache database inside the app's private files. */
         fun storageFile(filesDir: File): File = File(filesDir, "ai/leaf_ai.db").also { it.parentFile?.mkdirs() }
+
+        /** How many model tokens [text] takes, whatever its script; errs on the high side. */
+        fun estimateTokens(text: String): Int = estimateTokensNative(text).toInt()
 
         /** A stable id for a document from its content URI; the URI itself is never stored. */
         fun documentId(uri: String): String = documentIdFor(uri)

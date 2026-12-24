@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 pub use bm25::{Bm25Index, Hit};
 pub use chunker::{Chunk, ChunkOptions, chunk_document, column_name};
-pub use pack::{ContextBudget, PackedContext, PackedSource, pack, source_header, wants_numbers};
+pub use pack::{ContextBudget, PackedContext, PackedSource, pack, pack_overview, source_header, wants_numbers};
 pub use tokens::{estimate_tokens, terms};
 pub use vector::{FlatVectorStore, VectorStore, rrf};
 
@@ -142,7 +142,7 @@ impl DocIndex {
         query_vector: Option<&[f32]>,
     ) -> PackedContext {
         let keyword: Vec<usize> =
-            self.bm25.search(question, &self.chunks, wants_numbers(question)).iter().take(CANDIDATES).map(|h| h.chunk).collect();
+            self.bm25.search_related(question, &self.chunks, wants_numbers(question)).iter().take(CANDIDATES).map(|h| h.chunk).collect();
         let mut ranked: Vec<usize> = match (query_vector, &self.vectors) {
             (Some(q), Some((_, store))) if !store.is_empty() => {
                 let semantic: Vec<usize> = store.search(q, CANDIDATES).into_iter().map(|(c, _)| c).collect();
@@ -164,6 +164,19 @@ impl DocIndex {
             ranked.insert(0, first);
         }
         pack(&ranked, &self.chunks, budget)
+    }
+
+    /// The whole document for a summary: every page in full when [budget] allows, otherwise the
+    /// start of as many pages as fit, spread evenly from the first to the last.
+    pub fn overview(&self, budget: &ContextBudget) -> PackedContext {
+        let mut units: Vec<(&Chunk, String)> = Vec::new();
+        for chunk in &self.chunks {
+            if units.last().is_none_or(|(c, _)| c.unit_index != chunk.unit_index) {
+                let text = self.ir.unit_text(chunk.unit_index).unwrap_or_else(|| chunk.text.clone());
+                units.push((chunk, text));
+            }
+        }
+        pack_overview(&units, budget)
     }
 }
 
@@ -246,6 +259,32 @@ mod tests {
         assert_eq!(ctx.sources[1].unit_index, 2);
         let plain = idx.context("penalty", &ContextBudget::default(), None, None);
         assert_eq!(plain.sources[0].unit_label, "Page 3");
+    }
+
+    #[test]
+    fn overview_reads_every_page_or_an_even_spread() {
+        let small = index().overview(&ContextBudget::default());
+        assert_eq!(small.sources.iter().map(|s| s.unit_index).collect::<Vec<_>>(), [0, 1, 2]);
+        assert!(!small.truncated);
+
+        let long = "This sentence describes one part of the agreement in detail. ".repeat(30);
+        let doc = |pages: u32| {
+            let mut ir = index().ir;
+            ir.units = (0..pages).map(|i| page(i, &long)).collect();
+            DocIndex::build(ir)
+        };
+        let budget = ContextBudget { context_tokens: 3000, reserved_prompt: 0, reserved_reply: 0, ..ContextBudget::default() };
+        let forty = doc(40).overview(&budget);
+        assert_eq!(forty.sources.len(), 40);
+        assert!(forty.truncated && forty.used_tokens <= 3000);
+        assert!(forty.sources.iter().all(|s| s.text.ends_with("detail.")));
+
+        let many = doc(400).overview(&budget);
+        assert!(many.used_tokens <= 3000);
+        assert_eq!(many.sources.first().unwrap().unit_index, 0);
+        assert_eq!(many.sources.last().unwrap().unit_index, 399);
+        let gaps: Vec<u32> = many.sources.windows(2).map(|w| w[1].unit_index - w[0].unit_index).collect();
+        assert!(gaps.iter().max().unwrap() - gaps.iter().min().unwrap() <= 1);
     }
 
     #[test]

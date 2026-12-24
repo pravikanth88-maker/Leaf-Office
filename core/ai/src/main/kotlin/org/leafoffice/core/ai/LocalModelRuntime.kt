@@ -25,6 +25,9 @@ sealed interface GenerationEvent {
 interface LocalModelRuntime {
     val activeModel: ModelSpec?
     val isLoaded: Boolean
+
+    /** Tokens the loaded model has for prompt and answer together; 0 when none is loaded. */
+    val contextTokens: Int
     suspend fun load(spec: ModelSpec, modelFile: File): Result<Unit>
     fun generate(prompt: String): Flow<GenerationEvent>
     suspend fun unload()
@@ -47,6 +50,11 @@ class LiteRtLmRuntime : LocalModelRuntime {
         private set
 
     override val isLoaded: Boolean get() = engine != null
+
+    /** May be less than the model's own [ModelSpec.contextTokens]: see the attempts in [load]. */
+    @Volatile
+    override var contextTokens: Int = 0
+        private set
 
     override suspend fun load(spec: ModelSpec, modelFile: File): Result<Unit> = lock.withLock {
         withContext(Dispatchers.Default) {
@@ -73,6 +81,7 @@ class LiteRtLmRuntime : LocalModelRuntime {
                                 maxNumTokens = maxTokens,
                             ),
                         ).apply { initialize() }
+                        contextTokens = maxTokens
                         break
                     } catch (e: Throwable) {
                         val msg = e.message?.take(400) ?: e::class.java.simpleName
@@ -121,6 +130,7 @@ class LiteRtLmRuntime : LocalModelRuntime {
         runCatching { engine?.close() }
         engine = null
         activeModel = null
+        contextTokens = 0
     }
 }
 
