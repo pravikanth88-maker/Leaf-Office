@@ -64,6 +64,9 @@ class DocumentIntel private constructor(
     /** One block (paragraph, table, …) as JSON, or null if [nodeId] is unknown. */
     suspend fun blockJson(nodeId: String): String? = onEngine { index.blockJson(nodeId) }
 
+    /** Ids of the tables on one page (0-based), in reading order, for [blockJson]. */
+    suspend fun tableIds(unitIndex: Int): List<String> = onEngine { index.tableIds(unitIndex.toUInt()) }
+
     /** Plain text of one page or sheet (0-based). */
     suspend fun unitText(unitIndex: Int): String? = onEngine { index.unitText(unitIndex.toUInt()) }
 

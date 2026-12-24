@@ -269,6 +269,17 @@ impl DocumentIndex {
         index.ir.find_block(&node_id).and_then(|b| serde_json::to_string(b).ok())
     }
 
+    /// Ids of the tables on one page, in reading order; read one with [Self::block_json].
+    pub fn table_ids(&self, unit_index: u32) -> Vec<String> {
+        let index = self.index.lock().unwrap();
+        index
+            .ir
+            .iter_blocks()
+            .filter(|b| b.is_table() && b.provenance().unit_index == unit_index)
+            .map(|b| b.provenance().node_id.clone())
+            .collect()
+    }
+
     /// Plain text of one page or sheet.
     pub fn unit_text(&self, unit_index: u32) -> Option<String> {
         self.index.lock().unwrap().ir.unit_text(unit_index)
@@ -450,6 +461,8 @@ mod tests {
         assert!(ctx.sources[0].is_table);
         assert!(ctx.sources[0].header.starts_with("[S1] Page 1"));
         assert!(first.block_json("p0-t00".into()).unwrap().contains("Folders"));
+        assert_eq!(first.table_ids(0), vec!["p0-t00"]);
+        assert!(first.table_ids(7).is_empty());
 
         let snap = first.export_cache();
         let second = DocumentIndex::from_cache(snap).unwrap();

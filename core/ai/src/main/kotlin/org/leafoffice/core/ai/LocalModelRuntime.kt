@@ -1,12 +1,18 @@
 package org.leafoffice.core.ai
 
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
+import com.google.ai.edge.litertlm.OpenApiTool
+import com.google.ai.edge.litertlm.tool
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -30,6 +36,12 @@ interface LocalModelRuntime {
     val contextTokens: Int
     suspend fun load(spec: ModelSpec, modelFile: File): Result<Unit>
     fun generate(prompt: String): Flow<GenerationEvent>
+
+    /**
+     * Runs [block] with a new conversation in which the model may ask for [tools]. The model stays
+     * loaded until it returns; [block] must not call this runtime again. Throws if the model fails.
+     */
+    suspend fun <T> withToolChat(instructions: String, tools: List<ToolSpec>, block: suspend (ToolChat) -> T): T
     suspend fun unload()
 }
 
@@ -122,6 +134,30 @@ class LiteRtLmRuntime : LocalModelRuntime {
         }
     }.flowOn(Dispatchers.Default)
 
+    override suspend fun <T> withToolChat(
+        instructions: String,
+        tools: List<ToolSpec>,
+        block: suspend (ToolChat) -> T,
+    ): T = lock.withLock {
+        val current = engine ?: error("No local model is loaded yet.")
+        // Not cancellable: a conversation created just as the caller goes away must still be closed.
+        val conversation = withContext(NonCancellable + Dispatchers.Default) {
+            current.createConversation(
+                ConversationConfig(
+                    systemInstruction = Contents.of(instructions),
+                    tools = tools.map { tool(DescribedTool(it.toJson())) },
+                    // The app runs the tools itself, so it can limit them and show each step.
+                    automaticToolCalling = false,
+                ),
+            )
+        }
+        try {
+            block(LiteRtToolChat(conversation))
+        } finally {
+            withContext(NonCancellable + Dispatchers.Default) { runCatching { conversation.close() } }
+        }
+    }
+
     override suspend fun unload() = lock.withLock {
         withContext(Dispatchers.Default) { closeEngine() }
     }
@@ -134,10 +170,59 @@ class LiteRtLmRuntime : LocalModelRuntime {
     }
 }
 
+/** A tool the model only gets to read about; [LocalModelRuntime.withToolChat]'s caller runs it. */
+private class DescribedTool(private val json: String) : OpenApiTool {
+    override fun getToolDescriptionJsonString(): String = json
+    override fun execute(paramsJsonString: String): String = error("Tools are run by the app")
+}
+
+private class LiteRtToolChat(private val conversation: Conversation) : ToolChat {
+    override val usedTokens: Int get() = runCatching { conversation.getTokenCount() }.getOrDefault(0)
+
+    override suspend fun ask(message: String, onText: (String) -> Unit) = send(Message.user(message), onText)
+
+    override suspend fun respond(results: List<ToolResult>, onText: (String) -> Unit) =
+        send(Message.tool(Contents.of(results.map { Content.ToolResponse(it.name, it.text) })), onText)
+
+    private suspend fun send(message: Message, onText: (String) -> Unit): ToolReply {
+        val text = StringBuilder()
+        val requests = mutableListOf<ToolRequest>()
+        flow { LiteRtTurn(conversation, message).collectChunks { emit(it) } }
+            .flowOn(Dispatchers.Default)
+            .collect { part ->
+                part.toolCalls.mapTo(requests) { ToolRequest(it.name, it.arguments) }
+                val added = part.toString()
+                if (added.isNotEmpty()) {
+                    text.append(added)
+                    onText(text.toString())
+                }
+            }
+        return ToolReply(text.toString(), requests)
+    }
+}
+
+/** One message of a longer conversation, which stays open afterwards. */
+private class LiteRtTurn(private val conversation: Conversation, private val message: Message) : NativeGeneration<Message> {
+    override fun start(onChunk: (Message) -> Unit, onDone: () -> Unit, onError: (Throwable) -> Unit) {
+        conversation.sendMessageAsync(
+            message,
+            object : MessageCallback {
+                override fun onMessage(message: Message) = onChunk(message)
+                override fun onDone() = onDone.invoke()
+                override fun onError(throwable: Throwable) = onError.invoke(throwable)
+            },
+        )
+    }
+
+    override fun cancel() = conversation.cancelProcess()
+
+    override fun close() = Unit
+}
+
 private class LiteRtGeneration(
     private val conversation: Conversation,
     private val prompt: String,
-) : NativeGeneration {
+) : NativeGeneration<String> {
     override fun start(onChunk: (String) -> Unit, onDone: () -> Unit, onError: (Throwable) -> Unit) {
         conversation.sendMessageAsync(
             prompt,

@@ -23,4 +23,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.litertlm.android)
     testImplementation(libs.junit)
+    // Android's own org.json is only a stub in unit tests.
+    testImplementation(libs.json)
 }

@@ -27,7 +27,7 @@ Excel (`.xlsx`/`.csv`/`.ods`) workspaces.
 |---|---|---|
 | Rust rewrite of Word/Excel/formula engines (old Phase 4) in v2.0 | **Moved to a later release** | No AI feature needs it; it rewrites ~8k lines of tested Kotlin |
 | Rust `leaf-tools` crate owns all tools, Word/Excel fed in as a JSON IR snapshot | Tools live in **Kotlin**, next to the live editor sessions; Rust keeps IR, chunking, search and storage | A JSON snapshot is stale after the first keystroke; formula validation is Kotlin anyway |
-| Generic 5-step tool loop for everything | **Deterministic retrieval + one generation** for Q&A; small tool set only for edits | 4K (or 2K) context can't hold ~20 tool schemas; small models pick tools badly |
+| Generic 5-step tool loop for everything | **Gemma 4 E2B works through a small set of document tools; the 0.6–1B models get deterministic retrieval + one generation** | Tools run by our own engines are what sets Leaf apart from ordinary RAG, but a 4K context can't hold them and small models pick tools badly |
 | Model-written citations | Citations come from the **retrieved chunks** (`[S1]`… mapped by the app) | Small models garble IDs |
 | `chars / 3.8` token estimate | Per-script estimator, calibrated against the real tokenizer | Indic and CJK text produce far more tokens per character |
 | Word proposals anchored by `node_id` | Anchored by **exact text + line hint + document revision** | Word is edited as one `DraftText`; line positions shift on every edit |
@@ -154,7 +154,28 @@ the tool interface.
 
 ## 5. Document Intelligence & AI Pipelines
 
-### A. Q&A / summarise (all formats, every AI tier) — no tool loop
+### A. Q&A through document tools (Gemma 4 E2B; PDF now, Word and Excel next)
+
+The model is not given the document. It gets a few tools, asks for one, the app's own engine runs it
+exactly, and this repeats until it answers.
+
+| PDF tool (`PdfTools`) | Gives the model |
+|---|---|
+| `search(query)` | The best passages, with synonyms, as numbered sources |
+| `read_pages(first_page, last_page?)` | Full text of a page or a few pages |
+| `read_table(page, table?)` | Rows plus exact count, sum, average, min and max per number column |
+| `get_outline()` | Headings with page numbers |
+| `read_overview()` | The start of every page |
+
+- Used only when `ModelSpec.supportsTools` is true (Gemma 4 E2B) and the model loaded with at least
+  4,096 tokens of context.
+- The app runs every call (`automaticToolCalling = false`): at most 4 rounds and 3 calls per round.
+  After a minute no new lookups start. A result may take half of the context that is left.
+- Every passage gets a source number, so `[S#]` in the answer becomes a chip that jumps to it.
+- Whole-document and whole-page summaries skip the loop: the engine already knows what to read.
+- If the model looks nothing up, never answers, or fails, the app answers with §B instead.
+
+### B. Q&A / summarise by retrieval (smaller models, and the fallback) — no tool loop
 
 1. **Understand:** document info + outline (cheap, always included).
 2. **Retrieve:** BM25 top 20 (hybrid with vectors when an embedding model is installed, RRF `k = 60`).
@@ -165,7 +186,7 @@ the tool interface.
 5. **Cite:** the app maps `[S#]` back to page / section / `Sheet1!B2:D10` and shows chips that jump
    there. If the model cites nothing, the chips show every source that was packed ("Sources used").
 
-### B. Edits (Word & Excel; 8 GB tier by default)
+### C. Edits (Word & Excel; 8 GB tier by default)
 
 A bounded tool loop (max 4 steps) with a **small** tool set: 3 read tools + the edit tools for the
 current file type. The model never mutates anything; it returns proposals, which are validated and
@@ -190,16 +211,16 @@ is re-validated before apply.
 **Preview card actions:** *Apply* (one undo step), *Edit* (opens the proposed text/values in an
 editable field inside the card, then *Apply*), *Discard*.
 
-### C. Context budget
+### D. Context budget
 
 - Per model, from the catalog: `context_tokens` (e.g. **2048** for the Gemma 3 1B int4 build,
   **4096** for Qwen3.5-0.8B), reserved reply tokens, max sources (default 6), max table rows (40).
 - Token counts: use the runtime's tokenizer count where the LiteRT-LM API exposes it; otherwise a
   per-script estimator (Latin ≈ chars/4, Indic ≈ chars/1.5, CJK ≈ chars/1.2) calibrated in Phase 2
   against the real tokenizer, always rounding up.
-- Tool loop: max 4 steps, 60 s wall-clock cap, 16 KB cap per tool result.
+- Tool loop: max 4 rounds, no new lookups after 60 s, each result at most half of the context left.
 
-### D. Security & prompt injection
+### E. Security & prompt injection
 
 - Tools resolve only against the currently open, user-opened document.
 - No filesystem, shell or SQL access from the model; no write to disk except through *Apply* + Save.
@@ -308,7 +329,7 @@ written (Phase 2). "check card" entries must be filled in then.
 | Step | Feasibility | Approach | Risks & mitigations |
 |---|---|---|---|
 | Speech → text | High | Android `SpeechRecognizer.createOnDeviceSpeechRecognizer()` (API 31+) first; bundled offline ASR (sherpa-onnx / whisper.cpp) evaluated in Phase 6 | Accents and domain words → always show an editable transcript |
-| Intent → proposals | Medium on 1B, high on E2B | Edit tool loop (§5B), current selection and sheet name always included | Wrong refs → validation + 1 repair retry; checklist of small proposals for multi-step requests |
+| Intent → proposals | Medium on 1B, high on E2B | Edit tool loop (§5C), current selection and sheet name always included | Wrong refs → validation + 1 repair retry; checklist of small proposals for multi-step requests |
 | Apply | High | Preview card → one undo step | Never auto-apply |
 | Memory | Tight below 8 GB | Release ASR before loading the LLM | Voice is 8 GB tier by default |
 
@@ -334,8 +355,8 @@ also means a privacy-policy update and a store-listing change.
 | **0 — Release hygiene** | Tag `v1.0.0`; branch `v2.0`; add `play` / `foss` flavours; CI check that the merged manifest of every flavour has no `INTERNET` | Both flavours build; manifest check green |
 | **1 — Rust retrieval core (PDF)** | `leaf-ir`, `leaf-intel` (chunker, BM25, budget), `leaf-storage`; PDF → IR; `DocumentIntel` over UniFFI; non-AI keyword search over the index | `cargo test` on a real PDF corpus; search answers in < 200 ms for a 300-page PDF |
 | **2 — Runtime, catalog & benchmarks** | `:core:ai`: `LocalModelRuntime` (LiteRT-LM), `DeviceCapability`, `ModelCatalog`, `ModelManager` (Play packs + browser/SAF import), catalog screen; debug benchmark screen | Benchmark table filled on real 6 GB and 8 GB phones; RAM tiers confirmed or adjusted |
-| **3 — PDF Q&A slice** | AI sheet, pipeline §5A, citation chips, chat history | 100+ page PDF: cited answers offline on a 6 GB phone; eval set ≥ 80 % grounded |
-| **4 — Word & Excel** | Kotlin IR builders, `WordTools` / `SheetTools`, edit loop §5B, preview cards, undo | 30-prompt edit eval ≥ 85 % valid proposals on Gemma 4 E2B; apply/undo never loses data |
+| **3 — PDF Q&A slice** | AI sheet, pipelines §5A and §5B, citation chips, chat history | 100+ page PDF: cited answers offline on a 6 GB phone; eval set ≥ 80 % grounded |
+| **4 — Word & Excel** | Kotlin IR builders, `WordTools` / `SheetTools`, edit loop §5C, preview cards, undo | 30-prompt edit eval ≥ 85 % valid proposals on Gemma 4 E2B; apply/undo never loses data |
 | **5 — Semantic search** | EmbeddingGemma 270M via LiteRT-LM, background indexing (WorkManager), hybrid RRF | Ships only if the eval shows a clear gain over BM25 |
 | **6 — Voice** | On-device ASR, transcript bar, voice → edit proposals; FunctionGemma evaluation | Realistic Word/Excel dictation offline on an 8 GB phone |
 

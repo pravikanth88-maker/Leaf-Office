@@ -14,7 +14,7 @@ import kotlin.concurrent.thread
 class NativeGenerationTest {
 
     private class Fake(private val body: Fake.(onChunk: (String) -> Unit, onDone: () -> Unit, onError: (Throwable) -> Unit) -> Unit) :
-        NativeGeneration {
+        NativeGeneration<String> {
         val log = CopyOnWriteArrayList<String>()
         lateinit var done: () -> Unit
 

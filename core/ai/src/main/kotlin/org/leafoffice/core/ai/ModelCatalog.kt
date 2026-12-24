@@ -11,6 +11,8 @@ data class ModelSpec(
     val fileName: String,
     /** Opened in the user's browser via "Get file" (keeps Leaf Office free of INTERNET permission). */
     val downloadPageUrl: String,
+    /** Whether it can be trusted to pick document tools; the others get the text in their prompt. */
+    val supportsTools: Boolean = false,
 )
 
 object ModelCatalog {
@@ -44,6 +46,7 @@ object ModelCatalog {
             contextTokens = 8192,
             fileName = "gemma-4-e2b.litertlm",
             downloadPageUrl = "https://huggingface.co/litert-community",
+            supportsTools = true,
         ),
     )
 

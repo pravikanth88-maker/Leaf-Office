@@ -477,7 +477,9 @@ CSVs from a real 6 GB and 8 GB phone committed; tier thresholds confirmed.
 - `feature/workspace/.../ai/`: `AiSheet.kt`, `AiViewModel` state, `CitationChip.kt`,
   `PdfToolProvider.kt`.
 - AI icon in PDF chrome only when AI is on and a chat model is installed.
-- Pipeline (in `AiOrchestrator.answer()`), no tool loop:
+- With Gemma 4 E2B: `ToolChat` (`core/ai`) + `answerWithTools` (`ai/ToolLoop.kt`) + `PdfTools`
+  (`pdf/PdfTools.kt`); see ARCHITECTURE §5A for the tools and limits.
+- Other models, and the fallback (`buildPdfPrompt` in `pdf/PdfAiSheet.kt`), no tool loop:
   1. `index.info_json()` + `outline_json()` (trimmed to 300 tokens).
   2. `index.get_context(question, budget(model), focusUnit = current page)`.
   3. Prompt: short system prompt; sources as `[S1] (Page 12) …` inside `<document_data>` delimiters
