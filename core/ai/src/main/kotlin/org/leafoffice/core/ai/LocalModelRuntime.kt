@@ -1,8 +1,11 @@
 package org.leafoffice.core.ai
 
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -31,6 +34,9 @@ interface LocalModelRuntime {
  * On-device LLM inference powered by Google's LiteRT-LM Kotlin API.
  * Lazy-loads one model at a time (GPU -> CPU, retrying with a smaller context window if needed)
  * and surfaces exact failure reasons so device issues are easy to diagnose.
+ *
+ * Loading, generating and unloading take turns on one lock, so the model's memory is never freed
+ * while an answer is still being generated from it.
  */
 class LiteRtLmRuntime : LocalModelRuntime {
     private val lock = Mutex()
@@ -83,28 +89,27 @@ class LiteRtLmRuntime : LocalModelRuntime {
     }
 
     override fun generate(prompt: String): Flow<GenerationEvent> = flow {
-        val current = engine
-        if (current == null) {
-            emit(GenerationEvent.Error("No local model is loaded yet."))
-            return@flow
-        }
-        val start = System.currentTimeMillis()
-        var totalChars = 0
-        try {
-            current.createConversation().use { conversation ->
-                conversation.sendMessageAsync(prompt).collect { chunk ->
-                    val text = chunk.toString()
+        lock.withLock {
+            val current = engine
+            if (current == null) {
+                emit(GenerationEvent.Error("No local model is loaded yet."))
+                return@withLock
+            }
+            val start = System.currentTimeMillis()
+            var totalChars = 0
+            try {
+                LiteRtGeneration(current.createConversation(), prompt).collectChunks { text ->
                     if (text.isNotEmpty()) {
                         totalChars += text.length
                         emit(GenerationEvent.Token(text))
                     }
                 }
+                emit(GenerationEvent.Done(System.currentTimeMillis() - start, totalChars))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                emit(GenerationEvent.Error(e.message ?: "Local inference failed."))
             }
-            emit(GenerationEvent.Done(System.currentTimeMillis() - start, totalChars))
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            emit(GenerationEvent.Error(e.message ?: "Local inference failed."))
         }
     }.flowOn(Dispatchers.Default)
 
@@ -117,4 +122,24 @@ class LiteRtLmRuntime : LocalModelRuntime {
         engine = null
         activeModel = null
     }
+}
+
+private class LiteRtGeneration(
+    private val conversation: Conversation,
+    private val prompt: String,
+) : NativeGeneration {
+    override fun start(onChunk: (String) -> Unit, onDone: () -> Unit, onError: (Throwable) -> Unit) {
+        conversation.sendMessageAsync(
+            prompt,
+            object : MessageCallback {
+                override fun onMessage(message: Message) = onChunk(message.toString())
+                override fun onDone() = onDone.invoke()
+                override fun onError(throwable: Throwable) = onError.invoke(throwable)
+            },
+        )
+    }
+
+    override fun cancel() = conversation.cancelProcess()
+
+    override fun close() = conversation.close()
 }

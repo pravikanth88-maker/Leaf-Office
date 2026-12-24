@@ -10,8 +10,15 @@ Play Console → App content → Data safety.
 
 Why "No" is accurate: Play defines *collection* as transmitting data off the device. Leaf Office
 processes documents only on the device, and the manifest has no `android.permission.INTERNET`, so it
-cannot transmit anything. Data kept locally (recent files, settings) is not "collected" under
-Play's definition.
+cannot transmit anything. Data kept locally (recent files, settings, the AI text index and chats) is
+not "collected" under Play's definition.
+
+- **Microphone (`RECORD_AUDIO`):** optional, asked for only when the mic button is tapped. Speech
+  goes to Android's on-device recogniser (`createOnDeviceSpeechRecognizer`), with no fallback to a
+  network one. Audio is not recorded, stored or sent, so "Audio" is not declared as collected.
+- **AI assistant:** runs on the phone. Models come from the user's browser and are imported by hand.
+- **Android backup:** `backup_rules.xml` and `data_extraction_rules.xml` keep the AI index, chats,
+  covers and models out of Google backup and device transfer. Settings and recents may be included.
 
 ## Other App content forms
 

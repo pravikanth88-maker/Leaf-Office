@@ -67,6 +67,10 @@ internal sealed interface IncomingFormatVerdict {
     data class Unsupported(val message: String) : IncomingFormatVerdict
 }
 
+/** Comics are plain ZIP or RAR archives, so only the name tells them apart from other archives. */
+internal fun isComicName(name: String?): Boolean =
+    name != null && (name.endsWith(".cbz", ignoreCase = true) || name.endsWith(".cbr", ignoreCase = true))
+
 internal fun classifyIncomingDocument(
     kind: DocumentKind,
     engineDetail: String,
@@ -75,6 +79,7 @@ internal fun classifyIncomingDocument(
     if (fileName?.endsWith(".epub", ignoreCase = true) == true) {
         return IncomingFormatVerdict.Supported(label = "EPUB book", isEpub = true)
     }
+    if (isComicName(fileName)) return IncomingFormatVerdict.Supported(label = "Comic book")
     return when (kind) {
         DocumentKind.LEGACY_DOC -> IncomingFormatVerdict.Unsupported(
             "Old .doc files aren't supported yet. Re-save as .docx to open.",

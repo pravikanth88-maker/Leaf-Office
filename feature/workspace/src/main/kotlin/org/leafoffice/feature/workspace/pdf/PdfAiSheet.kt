@@ -63,6 +63,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -89,6 +91,9 @@ private data class AiCitation(
     val nodeId: String? = null,
     val snippet: String? = null,
 )
+
+/** Same paragraph/table → one chip; citations without a block fall back to one chip per page. */
+private val AiCitation.dedupeKey: String get() = nodeId ?: "page:$page"
 
 private data class AiChatItem(
     val id: String,
@@ -138,6 +143,12 @@ private fun parseBlockRect(blockJson: String?): PdfRect? {
     }.getOrNull()
 }
 
+/** Scrolls to a citation's paragraph/table and highlights it, or to its page when the block has no box. */
+internal suspend fun goToCitation(session: PdfSession, viewer: PdfViewerState, page: Int, nodeId: String?) {
+    val rect = nodeId?.let { nid -> session.ensureIntel()?.blockJson(nid)?.let(::parseBlockRect) }
+    viewer.goToBlock(page, rect)
+}
+
 private val THINK_BLOCK_REGEX = Regex("""<think>[\s\S]*?(?:</think>|$)""")
 private val SOURCE_MARKER_REGEX = Regex("""\[S(\d+)]""")
 private val FIGURE_REGEX = Regex("""(?:INR|Rs\.?|₹|\$|€|£)\s?\d[\d,]*(?:\.\d{1,2})?|\d{1,3}(?:,\d{2,3})+\.\d{2}""")
@@ -154,7 +165,7 @@ private fun extractKeyFigures(text: String, limit: Int = 8): List<String> =
 private fun filterReferencedCitations(answer: String, sources: List<Pair<Int, AiCitation>>): List<AiCitation> {
     val citedNumbers = SOURCE_MARKER_REGEX.findAll(answer).mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
     val filtered = if (citedNumbers.isNotEmpty()) sources.filter { it.first in citedNumbers }.map { it.second } else sources.map { it.second }
-    return filtered.distinctBy { it.page }.ifEmpty { sources.map { it.second }.distinctBy { it.page } }
+    return filtered.distinctBy(AiCitation::dedupeKey).ifEmpty { sources.map { it.second }.distinctBy(AiCitation::dedupeKey) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -164,6 +175,7 @@ internal fun PdfAiSheet(
     viewer: PdfViewerState,
     onDismiss: () -> Unit,
     onOpenModels: () -> Unit,
+    onCitation: (page: Int, nodeId: String?) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -176,6 +188,7 @@ internal fun PdfAiSheet(
     var busy by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     val messages = remember { mutableStateListOf<AiChatItem>() }
+    var answerJob by remember { mutableStateOf<Job?>(null) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size) {
@@ -199,6 +212,12 @@ internal fun PdfAiSheet(
         onDispose { AiRuntimeHolder.unloadAsync() }
     }
 
+    /** Updates a message by id: the chat may have been cleared since it was added. */
+    fun updateMessage(id: String, change: (AiChatItem) -> AiChatItem) {
+        val i = messages.indexOfFirst { it.id == id }
+        if (i >= 0) messages[i] = change(messages[i])
+    }
+
     fun ask(promptText: String) {
         val q = promptText.trim()
         val model = modelManager.activeModel() ?: return
@@ -220,7 +239,7 @@ internal fun PdfAiSheet(
             }
         }
 
-        scope.launch {
+        answerJob = scope.launch {
             try {
                 val intel = session.ensureIntel()
                 if (intel == null) {
@@ -256,7 +275,7 @@ internal fun PdfAiSheet(
                         )
                     }
                 }
-                val citations = indexedCitations.map { it.second }.distinctBy { it.page }
+                val citations = indexedCitations.map { it.second }.distinctBy(AiCitation::dedupeKey)
                 val contextBlock = if (useFullPage) {
                     "[S1] Page ${viewer.currentPage + 1}\n$fullPageText"
                 } else {
@@ -294,7 +313,6 @@ internal fun PdfAiSheet(
 
                 statusText = "Thinking…"
                 val assistantId = UUID.randomUUID().toString()
-                val idx = messages.size
                 messages += AiChatItem(assistantId, "assistant", "", citations)
                 val sb = StringBuilder()
 
@@ -302,13 +320,13 @@ internal fun PdfAiSheet(
                     when (event) {
                         is GenerationEvent.Token -> {
                             sb.append(event.text)
-                            messages[idx] = messages[idx].copy(content = cleanModelOutput(sb.toString()))
+                            updateMessage(assistantId) { it.copy(content = cleanModelOutput(sb.toString())) }
                         }
                         is GenerationEvent.Done -> {
                             statusText = null
                             val finalAnswer = cleanModelOutput(sb.toString())
                             val verifiedCitations = filterReferencedCitations(finalAnswer, indexedCitations)
-                            messages[idx] = messages[idx].copy(content = finalAnswer, citations = verifiedCitations)
+                            updateMessage(assistantId) { it.copy(content = finalAnswer, citations = verifiedCitations) }
                             if (!session.isPasswordProtected) {
                                 runCatching {
                                     session.cache.addMessage(
@@ -323,11 +341,15 @@ internal fun PdfAiSheet(
                             }
                         }
                         is GenerationEvent.Error -> {
-                            messages[idx] = messages[idx].copy(content = event.message)
+                            updateMessage(assistantId) { it.copy(content = event.message) }
                             statusText = null
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages += AiChatItem(UUID.randomUUID().toString(), "assistant", e.message ?: "Something went wrong. Try again.")
             } finally {
                 busy = false
                 statusText = null
@@ -359,6 +381,7 @@ internal fun PdfAiSheet(
                 }
                 if (messages.isNotEmpty()) {
                     IconButton(onClick = {
+                        answerJob?.cancel()
                         messages.clear()
                         runCatching { session.cache.deleteDocument(session.documentId) }
                     }) {
@@ -466,12 +489,9 @@ internal fun PdfAiSheet(
                                                     }
                                                     AssistChip(
                                                         onClick = {
-                                                            scope.launch {
-                                                                val rect = c.nodeId?.let { nid ->
-                                                                    session.ensureIntel()?.blockJson(nid)?.let(::parseBlockRect)
-                                                                }
-                                                                viewer.goToBlock(c.page, rect)
-                                                            }
+                                                            // Navigation runs in the viewer's scope: this sheet's
+                                                            // scope is cancelled as soon as it is dismissed.
+                                                            onCitation(c.page, c.nodeId)
                                                             onDismiss()
                                                         },
                                                         label = { Text(chipLabel) },

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. Keep in step with data_extraction_rules.xml. -->
+<full-backup-content>
+    <exclude domain="file" path="ai/" />
+    <exclude domain="file" path="models/" />
+    <exclude domain="file" path="covers/" />
+    <exclude domain="sharedpref" path="leaf_ai.xml" />
+</full-backup-content>

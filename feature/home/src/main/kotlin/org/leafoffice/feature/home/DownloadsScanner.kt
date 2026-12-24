@@ -255,7 +255,7 @@ internal fun folderDisplayName(treeUriStr: String): String =
 
 private fun isSupportedName(name: String): Boolean {
     val ext = name.substringAfterLast('.', "").lowercase()
-    return ext in setOf("pdf", "docx", "doc", "odt", "epub", "xlsx", "xls", "ods", "csv", "tsv", "txt", "pptx", "ppt", "odp")
+    return ext in setOf("pdf", "docx", "doc", "odt", "epub", "xlsx", "xls", "ods", "csv", "tsv", "txt", "pptx", "ppt", "odp", "cbz", "cbr")
 }
 
 private fun kindFromName(name: String): FileKind = when (name.substringAfterLast('.', "").lowercase()) {

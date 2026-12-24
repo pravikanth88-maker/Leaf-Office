@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12 and newer. Settings, recents and the library may be backed up; anything holding
+    document content (AI text index, chats, cover pictures) and the AI models must stay on this
+    phone. Keep in step with backup_rules.xml.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="ai/" />
+        <exclude domain="file" path="models/" />
+        <exclude domain="file" path="covers/" />
+        <exclude domain="sharedpref" path="leaf_ai.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="ai/" />
+        <exclude domain="file" path="models/" />
+        <exclude domain="file" path="covers/" />
+        <exclude domain="sharedpref" path="leaf_ai.xml" />
+    </device-transfer>
+</data-extraction-rules>

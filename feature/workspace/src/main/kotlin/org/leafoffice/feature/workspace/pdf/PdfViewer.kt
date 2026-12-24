@@ -198,6 +198,7 @@ private fun PdfPages(doc: PdfDocument, session: PdfSession, id: Long, ui: Worksp
                 viewer.aiOpen = false
                 viewer.modelCatalogOpen = true
             },
+            onCitation = { page, nodeId -> scope.launch { goToCitation(session, viewer, page, nodeId) } },
         )
     }
     if (viewer.modelCatalogOpen) {

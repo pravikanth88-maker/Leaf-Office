@@ -305,7 +305,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         val name = cursor.getString(1).orEmpty()
                         val mime = cursor.getString(2).orEmpty()
                         val isBook = mime == "application/pdf" || mime == "application/epub+zip" ||
-                            name.endsWith(".pdf", true) || name.endsWith(".epub", true)
+                            name.endsWith(".pdf", true) || name.endsWith(".epub", true) || isComicName(name)
                         if (isBook) {
                             val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
                             try {

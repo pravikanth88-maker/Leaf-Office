@@ -40,16 +40,33 @@ internal data class SheetEditProposal(
     val isFormulaError: Boolean get() = evaluatedPreview.startsWith("#")
 }
 
+/** The size of an Excel sheet; references outside it are never valid. */
+private const val MAX_SHEET_ROWS = 1_048_576
+private const val MAX_SHEET_COLS = 16_384
+
+/** How far past the existing data an AI edit may reach. */
+private const val EXTRA_ROWS = 1_000
+private const val EXTRA_COLS = 100
+
+/**
+ * True when [ref] is inside the sheet's data or a little past it. A model can name any cell, and
+ * writing to a very distant one would fill memory with empty rows.
+ */
+internal fun isNearData(sheet: SheetTable, ref: CellRef): Boolean =
+    ref.row in 0 until sheet.rows.size + EXTRA_ROWS &&
+        ref.col in 0 until (sheet.rows.maxOfOrNull { it.size } ?: 0) + EXTRA_COLS
+
 internal fun parseA1Ref(raw: String): CellRef? {
     val s = raw.trim().uppercase().substringAfterLast('!')
     var i = 0
     while (i < s.length && s[i] in 'A'..'Z') i++
-    if (i == 0 || i >= s.length) return null
+    if (i == 0 || i > 3 || i >= s.length) return null
     val colLetters = s.substring(0, i)
     val rowNum = s.substring(i).toIntOrNull() ?: return null
-    if (rowNum < 1) return null
+    if (rowNum !in 1..MAX_SHEET_ROWS) return null
     var col = 0
     for (ch in colLetters) col = col * 26 + (ch - 'A' + 1)
+    if (col > MAX_SHEET_COLS) return null
     return CellRef(row = rowNum - 1, col = col - 1)
 }
 
@@ -80,6 +97,7 @@ internal fun parseSheetProposal(
     val reason = obj.optString("reason", "Suggested change")
     val ref = parseA1Ref(cellStr) ?: return null
     val sheet = sheets.getOrNull(activeSheetIndex) ?: return null
+    if (!isNearData(sheet, ref)) return null
     val oldVal = sheet.rows.getOrNull(ref.row)?.getOrNull(ref.col).orEmpty()
     val preview = if (value.startsWith("=")) {
         FormulaEngine.evaluate(value, sheet.rows, sheets, activeSheetIndex, ref)
@@ -114,6 +132,7 @@ internal fun applyWordEdit(session: WordSession, proposal: WordEditProposal): Bo
 /** Applies a validated [SheetEditProposal] as one undoable step in [SheetSession]. */
 internal fun applySheetEdit(session: SheetSession, proposal: SheetEditProposal): Boolean {
     val sheet = session.sheets.getOrNull(proposal.sheetIndex) ?: return false
+    if (!isNearData(sheet, proposal.ref)) return false
     val preview = if (proposal.newRawValue.startsWith("=")) {
         FormulaEngine.evaluate(proposal.newRawValue, sheet.rows, session.sheets, proposal.sheetIndex, proposal.ref)
     } else {

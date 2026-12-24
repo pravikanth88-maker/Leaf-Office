@@ -52,6 +52,12 @@ class IncomingFileHelperTest {
         val oldXls = classifyIncomingDocument(DocumentKind.LEGACY_XLS, "Excel 97-2003", "old.xls")
         assertTrue(oldXls is IncomingFormatVerdict.Unsupported && oldXls.message.contains(".xlsx"))
 
+        for (name in listOf("One Piece 001.cbr", "manga.CBZ")) {
+            val comic = classifyIncomingDocument(DocumentKind.UNKNOWN, "Zip archive", name)
+            assertTrue(comic is IncomingFormatVerdict.Supported && !comic.isEpub)
+        }
+        assertTrue(classifyIncomingDocument(DocumentKind.UNKNOWN, "Zip archive", "photos.rar") is IncomingFormatVerdict.Unsupported)
+
         val unknown = classifyIncomingDocument(DocumentKind.UNKNOWN, "Unknown", "mystery.bin")
         assertTrue(unknown is IncomingFormatVerdict.Unsupported)
     }

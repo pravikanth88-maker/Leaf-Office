@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         cleanupSharedCache(this)
         runCatching { File(cacheDir, "pdf-search").deleteRecursively() }
+        runCatching { File(cacheDir, "comics").deleteRecursively() }
         if (savedInstanceState == null) incomingUris.value = extractIncomingUris(intent, packageName)
 
         val data = LeafData.get(this)

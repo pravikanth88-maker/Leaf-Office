@@ -1,9 +1,5 @@
 package org.leafoffice.feature.workspace.comic
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,55 +38,46 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.github.junrar.Archive
-import com.github.junrar.exception.UnsupportedRarV5Exception
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.leafoffice.core.designsystem.theme.LeafSpacing
 import org.leafoffice.feature.workspace.DocWindow
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.zip.ZipInputStream
-
-private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
-
-/** Natural sort so `page2.jpg` comes before `page10.jpg`. */
-private val NATURAL_COMPARATOR = Comparator<String> { a, b ->
-    val re = Regex("""(\d+|\D+)""")
-    val pa = re.findAll(a.lowercase()).map { it.value }.toList()
-    val pb = re.findAll(b.lowercase()).map { it.value }.toList()
-    for (i in 0 until minOf(pa.size, pb.size)) {
-        val na = pa[i].toLongOrNull()
-        val nb = pb[i].toLongOrNull()
-        val cmp = if (na != null && nb != null) na.compareTo(nb) else pa[i].compareTo(pb[i])
-        if (cmp != 0) return@Comparator cmp
-    }
-    pa.size.compareTo(pb.size)
-}
-
-internal data class ComicPage(val name: String, val bytes: ByteArray)
+import java.util.UUID
 
 internal sealed interface ComicLoad {
     data object Loading : ComicLoad
-    data class Ready(val pages: List<ComicPage>) : ComicLoad
+    data class Ready(val comic: ComicArchive) : ComicLoad
     data class Error(val message: String) : ComicLoad
 }
 
+private sealed interface PageImage {
+    data object Loading : PageImage
+    data class Ready(val bitmap: ImageBitmap) : PageImage
+    data object Failed : PageImage
+}
+
 /**
- * Reader for `.cbr` (RAR) and `.cbz` (ZIP) comic archives.
+ * Reader for `.cbz` (ZIP) and `.cbr` (RAR) comic archives.
  * Supports smooth vertical reading mode with pinch-zoom and one-tap **Export to PDF**.
  */
 @Composable
@@ -104,8 +92,31 @@ internal fun ComicViewer(window: DocWindow, modifier: Modifier = Modifier) {
     val listState = rememberLazyListState()
     val currentPage by remember { derivedStateOf { listState.firstVisibleItemIndex + 1 } }
 
+    // The archive lives exactly as long as this effect, which closes it and deletes its copy.
     LaunchedEffect(window.doc.uri) {
-        state = withContext(Dispatchers.IO) { loadComicArchive(context, Uri.parse(window.doc.uri)) }
+        val job = coroutineContext
+        var comic: ComicArchive? = null
+        try {
+            state = ComicLoad.Loading
+            // NonCancellable, so an archive that finished opening is never lost unclosed;
+            // checkActive still stops the copy early.
+            state = withContext(NonCancellable + Dispatchers.IO) {
+                try {
+                    val file = File(context.cacheDir, "comics/${UUID.randomUUID()}.cbz")
+                    val opened = ComicArchive.open(context, Uri.parse(window.doc.uri), file) { job.ensureActive() }
+                    comic = opened
+                    ComicLoad.Ready(opened)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ComicLoad.Error(e.message ?: "Could not read this comic.")
+                }
+            }
+            if (comic?.incomplete == true) notice = "This comic is damaged. Some pages may be missing."
+            awaitCancellation()
+        } finally {
+            comic?.close()
+        }
     }
 
     val pdfSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { outUri ->
@@ -115,9 +126,14 @@ internal fun ComicViewer(window: DocWindow, modifier: Modifier = Modifier) {
         exportProgress = 0f
         notice = null
         scope.launch {
-            val ok = exportComicToPdf(context, ready.pages, outUri) { exportProgress = it }
+            val written = exportComicToPdf(context, ready.comic, outUri) { exportProgress = it }
             exporting = false
-            notice = if (ok) "Exported ${ready.pages.size} pages to PDF." else "PDF export failed."
+            val skipped = ready.comic.pages.size - written
+            notice = when {
+                written < 0 -> "PDF export failed."
+                skipped > 0 -> "Exported $written pages to PDF. $skipped could not be read."
+                else -> "Exported $written pages to PDF."
+            }
         }
     }
 
@@ -142,7 +158,7 @@ internal fun ComicViewer(window: DocWindow, modifier: Modifier = Modifier) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                "Page $currentPage of ${load.pages.size}",
+                                "Page $currentPage of ${load.comic.pages.size}",
                                 style = MaterialTheme.typography.labelLarge,
                                 modifier = Modifier.weight(1f),
                             )
@@ -185,22 +201,8 @@ internal fun ComicViewer(window: DocWindow, modifier: Modifier = Modifier) {
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        itemsIndexed(load.pages, key = { i, p -> "$i:${p.name}" }) { _, page ->
-                            val bitmap = remember(page.name) {
-                                BitmapFactory.decodeByteArray(page.bytes, 0, page.bytes.size)?.asImageBitmap()
-                            }
-                            if (bitmap != null) {
-                                Image(
-                                    bitmap = bitmap,
-                                    contentDescription = page.name,
-                                    contentScale = ContentScale.FillWidth,
-                                    modifier = Modifier.fillMaxWidth().widthIn(max = 920.dp),
-                                )
-                            } else {
-                                Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                                    Text("Could not decode ${page.name}", color = Color.LightGray)
-                                }
-                            }
+                        itemsIndexed(load.comic.pages, key = { i, p -> "$i:${p.name}" }) { _, page ->
+                            ComicPageView(load.comic, page)
                         }
                     }
                 }
@@ -209,101 +211,36 @@ internal fun ComicViewer(window: DocWindow, modifier: Modifier = Modifier) {
     }
 }
 
-private fun isImageEntry(name: String): Boolean {
-    val ext = name.substringAfterLast('.', "").lowercase()
-    return ext in IMAGE_EXTENSIONS && !name.contains("__MACOSX")
-}
-
-private fun loadComicArchive(context: Context, uri: Uri): ComicLoad {
-    val temp = File(context.cacheDir, "comic_open.bin")
-    return try {
-        val input = context.contentResolver.openInputStream(uri)
-            ?: return ComicLoad.Error("Could not open this comic archive.")
-        input.use { src -> temp.outputStream().use { dst -> src.copyTo(dst, 256 * 1024) } }
-
-        val pages = if (looksLikeZip(temp)) {
-            readZipImages(temp)
+/** One page, decoded in the background and only while it is near the screen. */
+@Composable
+private fun ComicPageView(comic: ComicArchive, page: ComicPage) {
+    val targetWidth = LocalContext.current.resources.displayMetrics.widthPixels.coerceIn(720, 2048)
+    val image by produceState<PageImage>(PageImage.Loading, comic, page, targetWidth) {
+        value = withContext(Dispatchers.IO) {
+            comic.decode(page, targetWidth)?.let { PageImage.Ready(it.asImageBitmap()) } ?: PageImage.Failed
+        }
+    }
+    val current = image
+    if (page.width <= 0 || page.height <= 0 || current == PageImage.Failed) {
+        Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+            Text("Could not decode ${page.name}", color = Color.LightGray)
+        }
+        return
+    }
+    // The page keeps its real shape while loading, so the list doesn't jump.
+    Box(
+        Modifier.widthIn(max = 920.dp).fillMaxWidth().aspectRatio(page.width.toFloat() / page.height),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (current is PageImage.Ready) {
+            Image(
+                bitmap = current.bitmap,
+                contentDescription = page.name,
+                contentScale = ContentScale.FillWidth,
+                modifier = Modifier.fillMaxSize(),
+            )
         } else {
-            readRarImages(temp)
+            CircularProgressIndicator()
         }
-
-        if (pages.isEmpty()) {
-            ComicLoad.Error("No image pages were found inside this archive.")
-        } else {
-            ComicLoad.Ready(pages.sortedWith { a, b -> NATURAL_COMPARATOR.compare(a.name, b.name) })
-        }
-    } catch (_: UnsupportedRarV5Exception) {
-        ComicLoad.Error("This .cbr uses RAR5 compression, which isn't supported yet. Repack it as .cbz (ZIP) to read or export it.")
-    } catch (e: Exception) {
-        ComicLoad.Error("Could not read this comic archive: ${e.message ?: "unsupported format"}")
-    } finally {
-        temp.delete()
-    }
-}
-
-private fun looksLikeZip(file: File): Boolean {
-    if (file.length() < 4) return false
-    val magic = ByteArray(4)
-    file.inputStream().use { it.read(magic) }
-    return magic[0] == 0x50.toByte() && magic[1] == 0x4B.toByte()
-}
-
-private fun readZipImages(file: File): List<ComicPage> {
-    val pages = mutableListOf<ComicPage>()
-    ZipInputStream(file.inputStream().buffered()).use { zip ->
-        while (true) {
-            val entry = zip.nextEntry ?: break
-            if (!entry.isDirectory && isImageEntry(entry.name)) {
-                val out = ByteArrayOutputStream()
-                zip.copyTo(out)
-                pages += ComicPage(entry.name, out.toByteArray())
-            }
-            zip.closeEntry()
-        }
-    }
-    return pages
-}
-
-private fun readRarImages(file: File): List<ComicPage> {
-    val pages = mutableListOf<ComicPage>()
-    Archive(file).use { archive ->
-        var header = archive.nextFileHeader()
-        while (header != null) {
-            if (!header.isDirectory && isImageEntry(header.fileName)) {
-                val out = ByteArrayOutputStream()
-                archive.extractFile(header, out)
-                pages += ComicPage(header.fileName, out.toByteArray())
-            }
-            header = archive.nextFileHeader()
-        }
-    }
-    return pages
-}
-
-private suspend fun exportComicToPdf(
-    context: Context,
-    pages: List<ComicPage>,
-    outUri: Uri,
-    onProgress: (Float) -> Unit,
-): Boolean = withContext(Dispatchers.IO) {
-    val pdf = PdfDocument()
-    try {
-        pages.forEachIndexed { index, page ->
-            val bmp: Bitmap = BitmapFactory.decodeByteArray(page.bytes, 0, page.bytes.size)
-                ?: return@forEachIndexed
-            val info = PdfDocument.PageInfo.Builder(bmp.width, bmp.height, index + 1).create()
-            val pdfPage = pdf.startPage(info)
-            pdfPage.canvas.drawBitmap(bmp, 0f, 0f, null)
-            pdf.finishPage(pdfPage)
-            bmp.recycle()
-            onProgress((index + 1).toFloat() / pages.size.coerceAtLeast(1))
-        }
-        val out = context.contentResolver.openOutputStream(outUri) ?: return@withContext false
-        out.use { pdf.writeTo(it) }
-        true
-    } catch (_: Exception) {
-        false
-    } finally {
-        pdf.close()
     }
 }

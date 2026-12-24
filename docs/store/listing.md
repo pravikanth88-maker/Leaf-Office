@@ -34,6 +34,15 @@ Documents (Word .docx, text)
 • Read and edit Word documents and plain text
 • Export to PDF with the document's tables and pictures
 
+Optional AI assistant, on your phone only
+• Ask questions about a PDF, and get suggested edits for Word and Excel that you approve first
+• Runs offline with a model you download and import yourself (6 GB of memory or more recommended)
+• Dictate with your phone's offline speech recognition (Android 12+, where available). The
+  microphone is used only when you tap the mic button
+
+Comics (.cbz, .cbr)
+• Read comic archives and export them to PDF
+
 Made for tablets and S Pen
 • A desktop-style workspace on tablets: tabs, split view, minimize to a dock
 • Capture any part of a document, draw on it, crop, copy or share

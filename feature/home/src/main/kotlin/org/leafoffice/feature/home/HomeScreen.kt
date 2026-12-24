@@ -132,7 +132,16 @@ private object Mime {
     const val CSV_ALT = "text/comma-separated-values"
     const val TEXT = "text/plain"
 
-    val ALL = arrayOf(PDF, DOCX, XLSX, PPTX, DOC, XLS, ODT, ODS, EPUB, CSV, CSV_ALT, TEXT)
+    // Phones that don't know comics report them as plain binary files.
+    val COMICS = arrayOf(
+        "application/x-cbz",
+        "application/x-cbr",
+        "application/vnd.comicbook+zip",
+        "application/vnd.comicbook-rar",
+        "application/octet-stream",
+    )
+    val BOOKS = arrayOf(PDF, EPUB) + COMICS
+    val ALL = arrayOf(PDF, DOCX, XLSX, PPTX, DOC, XLS, ODT, ODS, EPUB, CSV, CSV_ALT, TEXT) + COMICS
     val DOCUMENTS = arrayOf(DOCX, DOC, ODT, EPUB)
     val SHEETS = arrayOf(XLSX, XLS, ODS, CSV, CSV_ALT)
 }
@@ -218,7 +227,7 @@ fun HomeRoute(
     HomeScreen(
         state = state,
         onOpen = { mimeTypes -> picker.launch(mimeTypes) },
-        onAddBook = { bookPicker.launch(arrayOf(Mime.PDF, Mime.EPUB)) },
+        onAddBook = { bookPicker.launch(Mime.BOOKS) },
         onAddFolder = { folderPicker.launch(null) },
         onLinkDownloads = {
             downloadsFolderPicker.launch(

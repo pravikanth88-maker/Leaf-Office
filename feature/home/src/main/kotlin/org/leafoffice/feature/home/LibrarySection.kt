@@ -90,6 +90,7 @@ private enum class LibraryFilter(val label: String) {
     Books("Books"),
     Pdf("PDF"),
     Epub("EPUB"),
+    Comics("Comics"),
 }
 
 @Composable
@@ -147,12 +148,13 @@ internal fun LibraryContent(
                     LibraryFilter.Collections -> false
                     LibraryFilter.Pdf -> book.doc.kind == FileKind.Pdf
                     LibraryFilter.Epub -> book.doc.name.endsWith(".epub", ignoreCase = true)
+                    LibraryFilter.Comics -> isComicName(book.doc.name)
                 }
                 matchesSearch && matchesFilter
             }
         }
         val filteredCollections = remember(collections, search, filter) {
-            if (filter == LibraryFilter.Books || filter == LibraryFilter.Pdf || filter == LibraryFilter.Epub) {
+            if (filter != LibraryFilter.All && filter != LibraryFilter.Collections) {
                 emptyList()
             } else {
                 collections.filter { col ->
